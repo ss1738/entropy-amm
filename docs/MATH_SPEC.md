@@ -1174,6 +1174,10 @@ measured.
 7. **Mainnet VRF costs and the real coordinator's request gas** were not measured.
 8. **Unaudited.** Pinned to nargo 1.0.0 / bb 6.0.0. The paper (`paper/`) describes v1.0.0 and is not updated on
    this branch.
+9. **`BatchStatement.pool` is not constrained inside the ZK circuit.** The verifier ignores it, so a proof is
+   not bound to a pool address. Replaying a proof against another pool would still require an identical
+   committee, key state and VRF word, and binding `pool` is a straightforward v2.1 circuit addition (one more
+   public input).
 
 ### 13.9 Tests [MEASURED]
 

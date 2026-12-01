@@ -10,7 +10,7 @@ Randomness is derived from labels for reproducible TEST fixtures only; a deploym
 import hashlib
 from dataclasses import dataclass
 
-from mpc.grumpkin import FIELD, G, ORDER, add, mul
+from mpc.grumpkin import FIELD, ORDER, add, mul
 
 T, N = 2, 3
 

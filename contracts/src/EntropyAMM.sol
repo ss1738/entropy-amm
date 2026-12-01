@@ -316,6 +316,7 @@ contract EntropyAMM is IVRFConsumer {
             if (ciphertext[j] >= FIELD) revert BadCiphertext();
         }
         _overrideHashes[batchId][idx] = keccak256(abi.encode(ciphertext));
+        // forge-lint: disable-next-line(unsafe-typecast) -- idx < MAX_OVERRIDES (4), checked above
         bt.nOverrides = uint32(idx + 1);
         emit OverrideSubmitted(batchId, idx, ciphertext);
     }
@@ -579,8 +580,8 @@ contract EntropyAMM is IVRFConsumer {
         pending0 += amount0Desired;
         pending1 += amount1Desired;
         depositId = nextDepositId++;
-        // forge-lint: disable-next-line(unsafe-typecast) -- amounts and minShares checked <= uint128 max above
         pendingDeposits[depositId] = PendingDeposit(
+            // forge-lint: disable-next-line(unsafe-typecast) -- uint128 bounds checked above; batch counter << 2^64
             msg.sender, uint128(amount0Desired), uint128(amount1Desired), uint64(currentBatch), uint128(minShares)
         );
         emit DepositQueued(depositId, msg.sender, amount0Desired, amount1Desired, currentBatch);

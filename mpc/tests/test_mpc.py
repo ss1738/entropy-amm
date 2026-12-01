@@ -1,7 +1,6 @@
 """Threshold committee tests, including the single-compromised-member attacks (MATH_SPEC section 13)."""
 import hashlib
 import re
-from pathlib import Path
 
 import numpy as np
 import pytest

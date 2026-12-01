@@ -14,13 +14,13 @@ Run: .venv/bin/python -m sim.strong_adversary
 import csv
 import itertools
 import json
-from dataclasses import asdict, replace
+from dataclasses import replace
 
 import numpy as np
 
 from sim import disclosure, metrics
 from sim.agents import Config
-from sim.experiments import B, MK, RESULTS, W_H_NASH, phi_index, run_config, write_csv
+from sim.experiments import B, MK, RESULTS, phi_index, run_config, write_csv
 
 TUNE_SEEDS = np.arange(100, 120)
 

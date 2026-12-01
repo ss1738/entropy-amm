@@ -12,7 +12,6 @@ witness and vk used by the timing step; without them timing is recorded as null)
 import json
 import os
 import re
-import shutil
 import statistics
 import subprocess
 import time
