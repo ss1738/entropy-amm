@@ -108,6 +108,10 @@ contract Handler is Test {
     uint256 public sumQueued1;
     mapping(uint256 => uint256) public queued0ByBatch;
     mapping(uint256 => uint256) public queued1ByBatch;
+    uint256[] public pendingIds;
+    uint256 public ghostPending0;
+    uint256 public ghostPending1;
+    uint256 public activations;
 
     constructor(EntropyAMM p, MockERC20 a, MockERC20 b, MockVRF v, bytes32 s) {
         pool = p;
@@ -130,7 +134,27 @@ contract Handler is Test {
         a0 = bound(a0, 1e9, 1e26);
         a1 = bound(a1, 1e9, 1e26);
         vm.prank(actors[who % 3]);
-        try pool.addLiquidity(a0, a1, 0) {} catch {}
+        try pool.addLiquidity(a0, a1, 0) returns (uint256, uint256 id) {
+            if (id != 0) {
+                pendingIds.push(id);
+                ghostPending0 += a0;
+                ghostPending1 += a1;
+            }
+        } catch {}
+    }
+
+    function activate(uint256 k) external {
+        if (pendingIds.length == 0) return;
+        uint256 i = k % pendingIds.length;
+        uint256 id = pendingIds[i];
+        (, uint128 a0, uint128 a1,,) = pool.pendingDeposits(id);
+        try pool.activateDeposit(id) {
+            ghostPending0 -= a0;
+            ghostPending1 -= a1;
+            pendingIds[i] = pendingIds[pendingIds.length - 1];
+            pendingIds.pop();
+            ++activations;
+        } catch {}
     }
 
     function removeLiquidity(uint256 who, uint256 frac) external {
@@ -223,8 +247,18 @@ contract EntropyAMMInvariantTest is StdInvariant, Fixture {
 
     /// Solvency: token balances always cover LP reserves + queued swaps + settled-but-unclaimed amounts.
     function invariant_solvency() public view {
-        assertGe(t0.balanceOf(address(pool)), pool.reserve0() + pool.escrow0() + pool.totalClaimable0());
-        assertGe(t1.balanceOf(address(pool)), pool.reserve1() + pool.escrow1() + pool.totalClaimable1());
+        assertGe(
+            t0.balanceOf(address(pool)), pool.reserve0() + pool.escrow0() + pool.totalClaimable0() + pool.pending0()
+        );
+        assertGe(
+            t1.balanceOf(address(pool)), pool.reserve1() + pool.escrow1() + pool.totalClaimable1() + pool.pending1()
+        );
+    }
+
+    /// Pending (not yet fee-eligible) liquidity equals independently tracked queued deposits.
+    function invariant_pendingMatchesQueued() public view {
+        assertEq(pool.pending0(), handler.ghostPending0());
+        assertEq(pool.pending1(), handler.ghostPending1());
     }
 
     /// Escrow equals independently tracked queued inputs (no swap lost or double-counted).
@@ -254,5 +288,6 @@ contract EntropyAMMInvariantTest is StdInvariant, Fixture {
         console2.log("swaps submitted", handler.swapsSubmitted());
         console2.log("batches settled", handler.settled());
         console2.log("batches refunded by timeout", handler.fallbacks());
+        console2.log("pending deposits activated", handler.activations());
     }
 }

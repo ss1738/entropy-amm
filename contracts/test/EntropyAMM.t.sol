@@ -189,6 +189,106 @@ contract EntropyAMMTest is Fixture {
         pool.submitSwap(true, 1e15, 0);
     }
 
+    // ------------------------------------------------------------------ JIT-LP fix (MATH_SPEC section 11.4)
+
+    /// An LP that adds liquidity after the batch closed (right before settleBatch) earns 0 of the batch's fees; the
+    /// incumbent present before the batch owns every non-locked share at settlement, i.e. 100% of the fees
+    /// (MINIMUM_LIQUIDITY = 1000 wei of shares are burned to 0xdead at pool creation).
+    function test_jitLpCannotSnipeClosingBatchFees() public {
+        (uint256 incShares,) = _seedLiquidityRet(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e22, 0);
+        _closeAndRandomise(b, 0xFEE);
+
+        address jit = makeAddr("jit");
+        uint256 depositId = _jitDepositBeforeSettle(jit);
+
+        uint256 tsAtSettle = pool.totalSupply();
+        uint256 r0Before = pool.reserve0();
+        uint16 eff = _settle(b, 30);
+        assertEq(incShares + pool.MINIMUM_LIQUIDITY(), tsAtSettle, "incumbent owns 100% of fee-eligible shares");
+        assertEq(pool.reserve0() - r0Before, 1e22, "whole input, fee included, accrues to reserves");
+
+        _assertJitEarnsZero(jit, depositId);
+        _assertIncumbentGetsFee(incShares, eff);
+    }
+
+    function _jitDepositBeforeSettle(address jit) internal returns (uint256 depositId) {
+        _fund(jit, 1e30);
+        vm.prank(jit);
+        uint256 jitShares;
+        (jitShares, depositId) = pool.addLiquidity(1e24, 1e24, 0);
+        assertEq(jitShares, 0, "JIT liquidity must not mint before the batch settles");
+        assertGt(depositId, 0);
+        vm.expectRevert(EntropyAMM.DepositNotActive.selector);
+        pool.activateDeposit(depositId);
+    }
+
+    /// JIT activates after settlement at post-settlement reserves, then exits: gets back exactly its deposit.
+    function _assertJitEarnsZero(address jit, uint256 depositId) internal {
+        pool.activateDeposit(depositId);
+        uint256 s = pool.balanceOf(jit);
+        assertGt(s, 0);
+        vm.prank(jit);
+        (uint256 o0, uint256 o1) = pool.removeLiquidity(s, 0, 0);
+        uint256 back0 = o0 + pool.claimable0(jit);
+        uint256 back1 = o1 + pool.claimable1(jit);
+        assertLe(back0, 1e24);
+        assertLe(back1, 1e24);
+        assertApproxEqAbs(back0, 1e24, 2, "JIT earned 0 fees (token0)");
+        assertApproxEqAbs(back1, 1e24, 2, "JIT earned 0 fees (token1)");
+    }
+
+    /// Incumbent exits holding (1e24 + 1e22) token0 and (1e24 - feeOut) token1 (up to dust): it kept
+    /// (noFeeOut - feeOut) > 0 more token1 than a zero-fee pool would have.
+    function _assertIncumbentGetsFee(uint256 incShares, uint16 eff) internal {
+        vm.prank(lp);
+        (uint256 i0, uint256 i1) = pool.removeLiquidity(incShares, 0, 0);
+        uint256 noFeeOut = pool.getAmountOut(1e22, 1e24, 1e24, 0);
+        uint256 feeOut = pool.getAmountOut(1e22, 1e24, 1e24, eff);
+        assertApproxEqAbs(i0, 1e24 + 1e22, 1e9);
+        assertApproxEqAbs(i1, 1e24 - feeOut, 1e9);
+        assertGt(noFeeOut - feeOut, 0);
+    }
+
+    function test_pendingDepositRules() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0); // batch open: deposits now queue
+        address late = makeAddr("late");
+        _fund(late, 1e30);
+        vm.prank(late);
+        (, uint256 id) = pool.addLiquidity(5e23, 7e23, 0);
+        (address owner,,, uint64 afterBatch,) = pool.pendingDeposits(id);
+        assertEq(owner, late);
+        assertEq(afterBatch, b);
+        assertEq(pool.pending0(), 5e23);
+        _closeAndRandomise(b, 5);
+        _settle(b, 30);
+        pool.activateDeposit(id); // permissionless
+        assertGt(pool.balanceOf(late), 0);
+        assertEq(pool.pending0() + pool.pending1(), 0);
+        assertGt(pool.claimable1(late), 0, "excess token1 refunded at the post-settlement ratio");
+        vm.expectRevert(EntropyAMM.BadParams.selector);
+        pool.activateDeposit(id);
+    }
+
+    function test_pendingDepositSurvivesTimeoutPath() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        address late = makeAddr("late");
+        _fund(late, 1e30);
+        vm.prank(late);
+        (, uint256 id) = pool.addLiquidity(1e22, 1e22, type(uint128).max); // impossible minShares
+        vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
+        pool.fallbackSettle(b);
+        pool.activateDeposit(id);
+        assertEq(pool.balanceOf(late), 0);
+        assertEq(pool.claimable0(late), 1e22, "unmet minShares refunds everything");
+        assertEq(pool.claimable1(late), 1e22);
+    }
+
     // ------------------------------------------------------------------ why the perturbation must stay secret
 
     /// @notice The directive's literal design (eta derived from the PUBLIC VRF word alone) lets anyone recover the

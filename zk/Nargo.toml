@@ -1,0 +1,3 @@
+[workspace]
+members = ["fee_lib", "batch_fee", "fee_helper"]
+default-member = "batch_fee"

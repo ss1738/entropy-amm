@@ -5,7 +5,10 @@ overrides keep converged RL market makers near competitive fees (Phi <= 0.20) in
 net retail surplus. The GO gate is met only with converged learners, and it depends on an unmodelled trust
 assumption (an honest MACI coordinator or TEE/MPC committee). The owner unlocked `contracts/` after that control.
 `contracts/` now holds an unaudited Foundry reference implementation (section 10). Its perturbation is
-secret-seeded, because a public-VRF-only perturbation leaks the base fee (section 10.2).
+secret-seeded, because a public-VRF-only perturbation leaks the base fee (section 10.2). Settlement is verified by
+a real UltraHonk proof from a Noir circuit (`zk/`, section 11), and liquidity added while a batch is unsettled
+earns no fees from that batch (JIT-LP fix, section 11.4). The coordinator remains trusted for override selection
+(section 11.6).
 Full derivations, pre-registered protocols, every table with 95% bootstrap CIs, and the disclosed post-hoc
 changes are in `docs/MATH_SPEC.md` (sections 1-9). Each number there names the command that produced it.
 
@@ -35,13 +38,23 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python numpy sc
 .venv/bin/python -m sim.phase26 controls      # convergence / initialisation controls (long: ~10 min)
 ```
 
+## ZK circuit (`zk/`, Noir 1.0.0 + Barretenberg 6.0.0 UltraHonk)
+```
+curl -L https://raw.githubusercontent.com/noir-lang/noirup/refs/heads/main/install | bash && noirup   # nargo 1.0.0
+curl -L https://raw.githubusercontent.com/AztecProtocol/aztec-packages/master/barretenberg/bbup/install | bash && bbup  # bb 6.0.0
+cd zk
+nargo test --workspace       # 8 circuit tests
+./gen_fixtures.sh            # proves valid + wrong-secret fixtures, verifies natively, regenerates HonkVerifier.sol
+bb gates -b target/batch_fee.json
+```
+
 ## Contracts (reference implementation, unaudited)
 ```
 cd contracts
 forge build
-forge test                 # 26 tests: 15 unit, 6 fuzz (1,000 runs each), 5 invariant (256 x 64)
+forge test                 # 39 tests: 18 unit, 6 fuzz (1,000 runs), 6 invariant (256 x 64), 9 ZK (real proofs)
 forge test --gas-report
-forge test --match-test test_gas -vv   # per-action and per-batch gas benchmarks
+forge test --match-test "test_gas" -vv   # per-action and per-batch gas, mock and real verifier
 ```
 forge-std (v1.9.4) is vendored under `contracts/lib/forge-std`; `foundry.toml` sets `offline = true`.
 

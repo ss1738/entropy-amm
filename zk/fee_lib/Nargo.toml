@@ -1,0 +1,6 @@
+[package]
+name = "fee_lib"
+type = "lib"
+authors = [""]
+
+[dependencies]

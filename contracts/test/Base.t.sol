@@ -50,9 +50,14 @@ abstract contract Fixture is Test {
         vm.stopPrank();
     }
 
+    function _seedLiquidityRet(uint256 a0, uint256 a1) internal returns (uint256 shares, uint256 depositId) {
+        vm.prank(lp);
+        (shares, depositId) = pool.addLiquidity(a0, a1, 0);
+    }
+
     function _seedLiquidity(uint256 a0, uint256 a1) internal returns (uint256 shares) {
         vm.prank(lp);
-        shares = pool.addLiquidity(a0, a1, 0);
+        (shares,) = pool.addLiquidity(a0, a1, 0);
     }
 
     /// @dev Off-chain coordinator: effective fee from the base fee, the VRF word and the secret.

@@ -78,6 +78,21 @@ contract EntropyAMM is IVRFConsumer {
     uint256 public currentBatch; // id of the newest batch (0 = none yet)
     uint256 public nextToSettle = 1; // batches settle strictly in order
 
+    /// @dev JIT-LP fix (MATH_SPEC section 11.4): liquidity offered while any batch is unsettled is held outside the
+    ///      reserves, earns nothing, and becomes shares only after every batch that existed at deposit time settled.
+    struct PendingDeposit {
+        address owner;
+        uint128 amount0;
+        uint128 amount1;
+        uint64 afterBatch;
+        uint128 minShares;
+    }
+
+    mapping(uint256 => PendingDeposit) public pendingDeposits;
+    uint256 public nextDepositId = 1;
+    uint256 public pending0;
+    uint256 public pending1;
+
     uint256 private _lock = 1;
 
     event SwapSubmitted(uint256 indexed batchId, uint256 index, address indexed trader, bool zeroForOne, uint256 amountIn, uint256 minAmountOut);
@@ -89,6 +104,8 @@ contract EntropyAMM is IVRFConsumer {
     event BatchSettled(uint256 indexed batchId, uint16 effectiveFeeBps, uint256 executed, uint256 refunded);
     event BatchRefunded(uint256 indexed batchId, uint256 refunded);
     event LiquidityAdded(address indexed provider, uint256 amount0, uint256 amount1, uint256 shares);
+    event DepositQueued(uint256 indexed depositId, address indexed owner, uint256 amount0, uint256 amount1, uint256 afterBatch);
+    event DepositActivated(uint256 indexed depositId, uint256 shares, uint256 refund0, uint256 refund1);
     event LiquidityRemoved(address indexed provider, uint256 amount0, uint256 amount1, uint256 shares);
 
     error Locked();
@@ -107,6 +124,7 @@ contract EntropyAMM is IVRFConsumer {
     error InsufficientLiquidity();
     error TransferFailed();
     error Overflow();
+    error DepositNotActive();
 
     modifier lock() {
         if (_lock != 1) revert Locked();
@@ -344,23 +362,88 @@ contract EntropyAMM is IVRFConsumer {
 
     // ------------------------------------------------------------------ liquidity (permissionless entry / exit)
 
+    /// @notice True when no batch is open or awaiting settlement: liquidity can then enter immediately.
+    function fullySettled() public view returns (bool) {
+        return nextToSettle > currentBatch;
+    }
+
+    /// @notice Permissionless LP entry. If every batch is settled, shares mint immediately (depositId = 0).
+    ///         Otherwise the tokens are queued as a pending deposit (shares = 0) that earns no fees from any batch
+    ///         existing now; anyone can activate it once those batches settle (activateDeposit).
     function addLiquidity(uint256 amount0Desired, uint256 amount1Desired, uint256 minShares)
         external
         lock
-        returns (uint256 shares)
+        returns (uint256 shares, uint256 depositId)
     {
-        uint256 r0 = reserve0;
-        uint256 r1 = reserve1;
-        uint256 a0;
-        uint256 a1;
+        if (amount0Desired == 0 || amount1Desired == 0) revert BadParams();
+        if (fullySettled()) {
+            uint256 a0;
+            uint256 a1;
+            (a0, a1, shares) = _quoteShares(amount0Desired, amount1Desired);
+            if (shares == 0 || shares < minShares) revert Slippage();
+            _pullExact(token0, msg.sender, a0);
+            _pullExact(token1, msg.sender, a1);
+            _addReserves(msg.sender, a0, a1, shares);
+            return (shares, 0);
+        }
+        if (amount0Desired > type(uint128).max || amount1Desired > type(uint128).max || minShares > type(uint128).max) {
+            revert BadParams();
+        }
+        _pullExact(token0, msg.sender, amount0Desired);
+        _pullExact(token1, msg.sender, amount1Desired);
+        pending0 += amount0Desired;
+        pending1 += amount1Desired;
+        depositId = nextDepositId++;
+        // forge-lint: disable-next-line(unsafe-typecast) -- amounts and minShares checked <= uint128 max above
+        pendingDeposits[depositId] = PendingDeposit(
+            msg.sender, uint128(amount0Desired), uint128(amount1Desired), uint64(currentBatch), uint128(minShares)
+        );
+        emit DepositQueued(depositId, msg.sender, amount0Desired, amount1Desired, currentBatch);
+    }
+
+    /// @notice Converts a pending deposit into shares at current reserves once every batch that existed at deposit
+    ///         time has settled. Excess of either token, or everything if minShares is not met, is credited to the
+    ///         owner's claimable balance, so activation never traps funds and anyone may call it.
+    function activateDeposit(uint256 depositId) external lock returns (uint256 shares) {
+        PendingDeposit memory d = pendingDeposits[depositId];
+        if (d.owner == address(0)) revert BadParams();
+        if (nextToSettle <= d.afterBatch) revert DepositNotActive();
+        delete pendingDeposits[depositId];
+        pending0 -= d.amount0;
+        pending1 -= d.amount1;
+        (uint256 a0, uint256 a1, uint256 s) = _quoteShares(d.amount0, d.amount1);
+        if (s == 0 || s < d.minShares) {
+            (a0, a1, s) = (0, 0, 0);
+        } else {
+            _addReserves(d.owner, a0, a1, s);
+        }
+        uint256 r0 = d.amount0 - a0;
+        uint256 r1 = d.amount1 - a1;
+        if (r0 > 0) {
+            claimable0[d.owner] += r0;
+            totalClaimable0 += r0;
+        }
+        if (r1 > 0) {
+            claimable1[d.owner] += r1;
+            totalClaimable1 += r1;
+        }
+        emit DepositActivated(depositId, s, r0, r1);
+        return s;
+    }
+
+    function _quoteShares(uint256 amount0Desired, uint256 amount1Desired)
+        internal
+        view
+        returns (uint256 a0, uint256 a1, uint256 shares)
+    {
         uint256 ts = totalSupply;
         if (ts == 0) {
             (a0, a1) = (amount0Desired, amount1Desired);
             shares = _sqrt(a0 * a1);
-            if (shares <= MINIMUM_LIQUIDITY) revert InsufficientLiquidity();
-            shares -= MINIMUM_LIQUIDITY;
-            _mint(address(0xdead), MINIMUM_LIQUIDITY);
+            shares = shares > MINIMUM_LIQUIDITY ? shares - MINIMUM_LIQUIDITY : 0;
         } else {
+            uint256 r0 = reserve0;
+            uint256 r1 = reserve1;
             uint256 a1Opt = (amount0Desired * r1) / r0;
             if (a1Opt <= amount1Desired) (a0, a1) = (amount0Desired, a1Opt);
             else (a0, a1) = ((amount1Desired * r0) / r1, amount1Desired);
@@ -368,14 +451,15 @@ contract EntropyAMM is IVRFConsumer {
             uint256 s1 = (a1 * ts) / r1;
             shares = s0 < s1 ? s0 : s1;
         }
-        if (shares == 0 || shares < minShares) revert Slippage();
-        if (r0 + a0 > type(uint112).max || r1 + a1 > type(uint112).max) revert Overflow();
-        _pullExact(token0, msg.sender, a0);
-        _pullExact(token1, msg.sender, a1);
-        reserve0 = r0 + a0;
-        reserve1 = r1 + a1;
-        _mint(msg.sender, shares);
-        emit LiquidityAdded(msg.sender, a0, a1, shares);
+    }
+
+    function _addReserves(address to, uint256 a0, uint256 a1, uint256 shares) internal {
+        if (reserve0 + a0 > type(uint112).max || reserve1 + a1 > type(uint112).max) revert Overflow();
+        if (totalSupply == 0) _mint(address(0xdead), MINIMUM_LIQUIDITY);
+        reserve0 += a0;
+        reserve1 += a1;
+        _mint(to, shares);
+        emit LiquidityAdded(to, a0, a1, shares);
     }
 
     function removeLiquidity(uint256 shares, uint256 min0, uint256 min1)
