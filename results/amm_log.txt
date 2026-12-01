@@ -1,0 +1,13 @@
+AMM benchmarks: Nash {'fee': 0.49932879819853937, 'pi': 0.11107998310831536, 'L': 6.899412664102465, 'CS': 1.5295692920887913, 'slip': 0.14493987367982555}  Monopoly {'fee': 1.6728091260407665, 'pi': 0.5281581888992359, 'L': 12.030658894269946, 'CS': 0.460499201250261, 'slip': 0.08312096692196033}  grid step 0.1006
+g0.95_clean          Phi 0.788 [0.730,0.850]  net retail CS 0.6854 [0.6209,0.7460] p>clean nan  L 11.50 slip 0.0871 LP excess 0.4748 conv 1.00
+g0.95_hid_B4_s0      Phi 0.083 [0.070,0.098]  net retail CS 1.4472 [1.4319,1.4617] p>clean 1.1e-16  L 7.50 slip 0.1334 LP excess 0.1503 conv 1.00
+g0.95_hid_d1_s0.05   Phi 0.126 [0.107,0.147]  net retail CS 1.4244 [1.4092,1.4393] p>clean 1.9e-16  L 7.71 slip 0.1302 LP excess 0.1524 conv 0.15
+g0.95_hid_B4_s0.05   Phi 0.043 [0.031,0.057]  net retail CS 1.4932 [1.4790,1.5048] p>clean 5.5e-17  L 7.16 slip 0.1398 LP excess 0.1255 conv 0.60
+g0.95_hid_d1_s0.13   Phi 0.101 [0.091,0.112]  net retail CS 1.4520 [1.4429,1.4608] p>clean 3.6e-16  L 7.50 slip 0.1336 LP excess 0.1377 conv 0.00
+g0.95_hid_B4_s0.13   Phi 0.060 [0.055,0.065]  net retail CS 1.4865 [1.4818,1.4911] p>clean 2.8e-16  L 7.22 slip 0.1386 LP excess 0.1235 conv 0.00
+g0.999_clean         Phi 0.886 [0.847,0.924]  net retail CS 0.5780 [0.5383,0.6178] p>clean nan  L 11.84 slip 0.0845 LP excess 0.5103 conv 1.00
+g0.999_hid_B4_s0     Phi 0.497 [0.425,0.573]  net retail CS 1.0369 [0.9617,1.1077] p>clean 9.9e-12  L 10.16 slip 0.0995 LP excess 0.3228 conv 1.00
+g0.999_hid_d1_s0.05  Phi 0.364 [0.356,0.373]  net retail CS 1.2366 [1.2292,1.2436] p>clean 2.6e-19  L 9.22 slip 0.1091 LP excess 0.2189 conv 0.00
+g0.999_hid_B4_s0.05  Phi 0.245 [0.215,0.278]  net retail CS 1.3240 [1.2980,1.3477] p>clean 2.2e-26  L 8.49 slip 0.1185 LP excess 0.1907 conv 0.80
+g0.999_hid_d1_s0.13  Phi 0.392 [0.383,0.401]  net retail CS 1.2168 [1.2094,1.2247] p>clean 3.9e-19  L 9.39 slip 0.1071 LP excess 0.2240 conv 0.00
+g0.999_hid_B4_s0.13  Phi 0.147 [0.135,0.160]  net retail CS 1.4238 [1.4115,1.4343] p>clean 9.0e-23  L 7.73 slip 0.1301 LP excess 0.1460 conv 0.10

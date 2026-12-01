@@ -1,0 +1,63 @@
+tune W=2 ema=0.3 alpha=0.15 beta=4e-06: Phi 0.755 punish 1.00
+tune W=2 ema=0.3 alpha=0.15 beta=1e-06: Phi 0.436 punish 0.90
+tune W=2 ema=0.3 alpha=0.05 beta=4e-06: Phi 0.699 punish 0.90
+tune W=2 ema=0.3 alpha=0.05 beta=1e-06: Phi 0.704 punish 0.95
+tune W=2 ema=0.5 alpha=0.15 beta=4e-06: Phi 0.759 punish 0.95
+tune W=2 ema=0.5 alpha=0.15 beta=1e-06: Phi 0.443 punish 0.95
+tune W=2 ema=0.5 alpha=0.05 beta=4e-06: Phi 0.628 punish 1.00
+tune W=2 ema=0.5 alpha=0.05 beta=1e-06: Phi 0.627 punish 0.95
+tune W=2 ema=0.7 alpha=0.15 beta=4e-06: Phi 0.618 punish 0.80
+tune W=2 ema=0.7 alpha=0.15 beta=1e-06: Phi 0.508 punish 0.95
+tune W=2 ema=0.7 alpha=0.05 beta=4e-06: Phi 0.626 punish 0.95
+tune W=2 ema=0.7 alpha=0.05 beta=1e-06: Phi 0.608 punish 1.00
+tune W=4 ema=0.3 alpha=0.15 beta=4e-06: Phi 0.666 punish 0.95
+tune W=4 ema=0.3 alpha=0.15 beta=1e-06: Phi 0.420 punish 0.90
+tune W=4 ema=0.3 alpha=0.05 beta=4e-06: Phi 0.668 punish 1.00
+tune W=4 ema=0.3 alpha=0.05 beta=1e-06: Phi 0.641 punish 0.90
+tune W=4 ema=0.5 alpha=0.15 beta=4e-06: Phi 0.539 punish 0.85
+tune W=4 ema=0.5 alpha=0.15 beta=1e-06: Phi 0.406 punish 0.85
+tune W=4 ema=0.5 alpha=0.05 beta=4e-06: Phi 0.615 punish 0.80
+tune W=4 ema=0.5 alpha=0.05 beta=1e-06: Phi 0.561 punish 0.85
+tune W=4 ema=0.7 alpha=0.15 beta=4e-06: Phi 0.446 punish 0.60
+tune W=4 ema=0.7 alpha=0.15 beta=1e-06: Phi 0.353 punish 0.75
+tune W=4 ema=0.7 alpha=0.05 beta=4e-06: Phi 0.493 punish 0.80
+tune W=4 ema=0.7 alpha=0.05 beta=1e-06: Phi 0.488 punish 0.70
+tune W=8 ema=0.3 alpha=0.15 beta=4e-06: Phi 0.628 punish 0.95
+tune W=8 ema=0.3 alpha=0.15 beta=1e-06: Phi 0.460 punish 0.95
+tune W=8 ema=0.3 alpha=0.05 beta=4e-06: Phi 0.671 punish 0.80
+tune W=8 ema=0.3 alpha=0.05 beta=1e-06: Phi 0.635 punish 0.85
+tune W=8 ema=0.5 alpha=0.15 beta=4e-06: Phi 0.476 punish 0.80
+tune W=8 ema=0.5 alpha=0.15 beta=1e-06: Phi 0.428 punish 0.75
+tune W=8 ema=0.5 alpha=0.05 beta=4e-06: Phi 0.556 punish 0.75
+tune W=8 ema=0.5 alpha=0.05 beta=1e-06: Phi 0.475 punish 0.80
+tune W=8 ema=0.7 alpha=0.15 beta=4e-06: Phi 0.444 punish 0.85
+tune W=8 ema=0.7 alpha=0.15 beta=1e-06: Phi 0.418 punish 0.60
+tune W=8 ema=0.7 alpha=0.05 beta=4e-06: Phi 0.510 punish 0.85
+tune W=8 ema=0.7 alpha=0.05 beta=1e-06: Phi 0.456 punish 0.75
+BEST {'W': 2, 'ema': 0.5, 'alpha': 0.15, 'beta': 4e-06, 'phi_mean': np.float64(0.7585241666656672), 'phi_lo': 0.6817181531240287, 'punish': np.float64(0.95), 'conv': np.float64(1.0)}
+REQUIREMENT Phi >= 0.75 on tuning seeds: MET
+clean_g0.95|calvano: Phi 0.780 [0.715,0.846] W_H 0.141 punish 1.00 devgain -0.200 conv 0.95
+clean_g0.95|strong: Phi 0.675 [0.594,0.753] W_H 0.196 punish 1.00 devgain -0.377 conv 1.00
+C_hid_d1_s0.05_g0.95|calvano: Phi 0.083 [0.067,0.099] W_H 0.480 punish 0.70 devgain 0.005 conv 0.00
+C_hid_d1_s0.05_g0.95|strong: Phi 0.090 [0.076,0.106] W_H 0.475 punish 0.75 devgain 0.003 conv 0.00
+C_hid_B4_s0.05_g0.95|calvano: Phi 0.000 [-0.008,0.008] W_H 0.511 punish 0.60 devgain 0.001 conv 0.00
+C_hid_B4_s0.05_g0.95|strong: Phi 0.007 [-0.001,0.016] W_H 0.508 punish 0.60 devgain 0.001 conv 0.05
+C_hid_d1_s0.05_g0.999|calvano: Phi 0.392 [0.382,0.401] W_H 0.359 punish 0.70 devgain 0.024 conv 0.00
+C_hid_d1_s0.05_g0.999|strong: Phi 0.376 [0.367,0.384] W_H 0.364 punish 0.35 devgain 0.024 conv 0.00
+C_hid_B4_s0.05_g0.999|calvano: Phi 0.366 [0.356,0.377] W_H 0.369 punish 0.70 devgain 0.029 conv 0.00
+C_hid_B4_s0.05_g0.999|strong: Phi 0.308 [0.299,0.317] W_H 0.394 punish 0.85 devgain 0.011 conv 0.00
+disclosure clean_g0.95 mode 0: Phi 0.711 [0.658,0.764] W_H 0.174 disclose 0.00 profit 0.3209 conv 1.00
+disclosure clean_g0.95 mode 1: Phi 0.711 [0.658,0.764] W_H 0.174 disclose 1.00 profit 0.3209 conv 1.00
+disclosure clean_g0.95 mode 2: Phi 0.752 [0.701,0.804] W_H 0.159 disclose 0.44 profit 0.3232 conv 1.00
+disclosure C_hid_d1_s0.05_g0.95 mode 0: Phi 0.097 [0.084,0.110] W_H 0.473 disclose 0.00 profit 0.2307 conv 0.00
+disclosure C_hid_d1_s0.05_g0.95 mode 1: Phi 0.714 [0.673,0.752] W_H 0.177 disclose 1.00 profit 0.3202 conv 1.00
+disclosure C_hid_d1_s0.05_g0.95 mode 2: Phi 0.550 [0.485,0.620] W_H 0.253 disclose 0.96 profit 0.3007 conv 0.90
+disclosure C_hid_B4_s0.05_g0.95 mode 0: Phi -0.002 [-0.008,0.003] W_H 0.513 disclose 0.00 profit 0.2160 conv 0.00
+disclosure C_hid_B4_s0.05_g0.95 mode 1: Phi 0.446 [0.373,0.520] W_H 0.308 disclose 1.00 profit 0.2845 conv 0.95
+disclosure C_hid_B4_s0.05_g0.95 mode 2: Phi 0.225 [0.153,0.314] W_H 0.410 disclose 0.70 profit 0.2517 conv 0.30
+disclosure C_hid_d1_s0.05_g0.999 mode 0: Phi 0.390 [0.382,0.397] W_H 0.359 disclose 0.00 profit 0.2669 conv 0.00
+disclosure C_hid_d1_s0.05_g0.999 mode 1: Phi 0.831 [0.795,0.867] W_H 0.122 disclose 1.00 profit 0.3296 conv 1.00
+disclosure C_hid_d1_s0.05_g0.999 mode 2: Phi 0.397 [0.352,0.450] W_H 0.346 disclose 0.69 profit 0.2720 conv 0.10
+disclosure C_hid_B4_s0.05_g0.999 mode 0: Phi 0.361 [0.352,0.371] W_H 0.370 disclose 0.00 profit 0.2636 conv 0.00
+disclosure C_hid_B4_s0.05_g0.999 mode 1: Phi 0.837 [0.800,0.874] W_H 0.120 disclose 1.00 profit 0.3294 conv 1.00
+disclosure C_hid_B4_s0.05_g0.999 mode 2: Phi 0.740 [0.679,0.801] W_H 0.163 disclose 0.97 profit 0.3222 conv 0.70

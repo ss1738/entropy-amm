@@ -1,0 +1,589 @@
+# ENTROPY-AMM: Mathematical Specification
+
+Draft v0.1, 2026-12-01. Tags: **[PROVEN]** derived here or a standard result with citation;
+**[MEASURED]** produced by a command named next to it; **[CONJECTURED]** neither.
+
+## 1. Stage game
+
+$N$ LPs post fees $f_i$ on a grid (the "price" in Calvano et al. 2020). Marginal cost $c$ is the
+per-unit cost of providing liquidity (LVR / adverse selection). Retail flow is multinomial logit
+with an outside option:
+
+$$q_i(f) = \frac{e^{(a - f_i)/\mu}}{\sum_j e^{(a - f_j)/\mu} + e^{a_0/\mu}}, \qquad \pi_i = (f_i - c)\,q_i .$$
+
+Baseline (Calvano 2020): $N=2$, $a=2$, $a_0=0$, $c=1$, $\mu=0.25$, 15 fee tiers spanning
+$[p^N - 0.1(p^M-p^N),\ p^M + 0.1(p^M-p^N)]$, tier step 0.0387.
+
+**This is a relabelling, not an AMM microstructure model.** [PROVEN, by construction] Nothing here models
+a constant-product curve, price impact, LVR as a function of volatility, or JIT liquidity. The
+fee is a price and order flow is logit demand. Every result below inherits that limitation.
+
+Human welfare, two measures:
+- $CS(f) = \mu \log\!\big(\sum_j e^{(a-f_j)/\mu} + e^{a_0/\mu}\big)$: logit consumer surplus, which includes taste shocks.
+- $W_H(f) = \sum_i q_i (a - f_i) + q_0 a_0$: realised value minus fees paid. $W_H$ is the **primary**
+  measure because it stays meaningful under Design B, where the router, not traders' tastes, sets the split.
+
+## 2. Exact benchmarks
+
+**Nash.** [PROVEN] Own-fee FOC: $q_i + (f_i - c)\,\partial q_i/\partial f_i = 0$ with
+$\partial q_i/\partial f_i = -q_i(1-q_i)/\mu$, so $f_i - c = \mu/(1-q_i)$. On the symmetric ray this is
+a scalar equation, solved by Brent then Newton.
+
+**Joint monopoly.** [PROVEN] Joint FOC on the symmetric ray: $f - c = \mu/(1 - Nq)$. With
+$1 - Nq = e^{a_0/\mu}/(N e^{(a-f)/\mu} + e^{a_0/\mu})$ and $y = (f-c)/\mu - 1$:
+$y e^{y} = N e^{(a - c - a_0)/\mu - 1}$, so
+
+$$p^M = c + \mu\,\big(1 + W_0(N e^{(a-c-a_0)/\mu - 1})\big).$$
+
+Cross-check: an independent damped-Newton solve of the full asymmetric $N$-dimensional FOC
+system, started off the symmetric ray, with each FOC divided by $q_i > 0$ to remove a spurious
+root at $f \to \infty$.
+
+[MEASURED] `pytest sim/tests/test_equilibria.py`: 19 passed. Analytical vs numerical max error
+$\le 4.4\times10^{-16}$ over $N\in\{2,3\}$ and four parameter sets. Baseline: $p^N = 1.472927$,
+$p^M = 1.924981$, $\pi^N = 0.222927$, $\pi^M = 0.337490$. These match the published values 1.4729 / 1.9249.
+Nash is also checked to be a global best response over a dense grid of 200,001 deviations, and monopoly
+to beat 200,000 random joint perturbations.
+
+Reference values [MEASURED, the command in section 7]: $W_H^N = 0.4969$, $W_H^M = 0.0547$,
+$CS^N = 0.7151$, $CS^M = 0.3271$.
+
+Collusion index: $\Delta = (\bar\pi - \pi^N)/(\pi^M - \pi^N)$, always against the **baseline**
+($\mu=0.25$, noise-free) benchmarks, so it reads as an LP-profit level across all designs.
+
+## 3. Learning agents
+
+Tabular Q-learning, Calvano baseline: $\alpha = 0.15$, $\epsilon_t = e^{-\beta t}$ with
+$\beta = 4\times10^{-6}$, discount $\delta = 0.95$. State is (own last fee, observed rival fee). Q is
+initialised to the discounted payoff against a uniform rival. A session has converged when every
+greedy action stays unchanged for $10^5$ periods, with a cap of $3\times10^6$ periods (the cap is
+reported, not hidden).
+
+Outcomes are measured on the converged greedy policies, with no learning and no exploration, over
+50,000 periods.
+
+## 4. Perturbation designs
+
+### 4.1 The observation problem (applies to A and B)
+
+[PROVEN] If posted quotes are public chain state (as they are in Uniswap-style pools), a perturbation
+applied at execution does not change what an agent observes about its rival's **action**. The agent
+can read $f_j$ from storage. So $I(a^{(i)}_t; a^{(j)}_{t+1})$ is not limited by execution noise. Noise can
+only (i) make rewards noisier and (ii) change the payoff function.
+
+The "information-theoretic contraction" in the hypothesis therefore requires **hidden quotes**:
+commit-reveal, or an encrypted mempool, where the only public signal is the realised fee. Both
+regimes are simulated:
+- `hidden = 0`: the state uses the rival's posted fee.
+- `hidden = 1`: the state uses the rival's realised effective fee.
+
+### 4.2 Design A: stochastic fee jitter
+
+$\tilde f_i = \mathrm{clip}(f_i + \eta_i, 1, 3)$ with $\eta_i \sim \mathcal N(0, \sigma^2)$ i.i.d. per LP per period.
+Clipping makes $\mathbb E[\eta] \ne 0$ near the bounds. The bounds are 13+ tiers from the grid, so the
+effect is negligible for $\sigma \le 0.2$ [CONJECTURED; measured as part of $\bar\pi$].
+
+[PROVEN] For fixed quotes and no clipping, $\mathbb E[CS(f + \eta)] \ge CS(f)$, since $CS$ is a
+log-sum-exp of affine functions of $f$ and hence convex (Jensen). Jitter alone transfers *something*
+to traders under the CS measure, before any effect on collusion.
+
+### 4.3 Design B: Boltzmann routing at temperature $\tau$
+
+Routing $p_i \propto e^{-f_i/\tau}$ together with the outside option **is** the logit demand with
+$\mu = \tau$. [PROVEN, by inspection] The baseline already routes by softmax at $\tau = 0.25$, so
+"Design B" is a change of $\tau$, plus optional sampling noise from routing $K$ discrete orders.
+
+[MEASURED, section 7 command] Exact benchmarks as a function of $\tau$:
+
+| $\tau$ | 0.05 | 0.10 | 0.15 | 0.25 | 0.50 | 1.00 |
+|---|---|---|---|---|---|---|
+| $p^N(\tau)$ | 1.1000 | 1.2000 | 1.2986 | 1.4729 | 1.7995 | 2.4011 |
+| $p^M(\tau)$ | 1.8934 | 1.8657 | 1.8689 | 1.9250 | 2.1874 | 2.8526 |
+
+**Prediction.** Raising routing entropy *raises* the competitive fee. More entropy in routing means
+less elastic flow, which softens competition. Design B helps traders only by **lowering** $\tau$
+toward winner-take-all, which is the opposite of the hypothesis's direction. [CONJECTURED until the
+sweep measures it.]
+
+### 4.4 Design C: batched, delayed, noisy revelation
+
+Fees are committed per batch of $B$ blocks, with $\tilde f$ jittered as in A. The rival's realised fee is
+revealed one batch late (`hidden = 1`, `delay = 1`). Batching also changes the per-decision discount
+to $\delta^B$ (fewer decisions per unit time). The sweep isolates the two effects: $\sigma = 0$ with
+$B > 1$ measures pure monitoring-frequency and discounting; $\sigma > 0$ adds noise.
+
+## 5. Threat model: rolling-window punishment
+
+Stylised grim trigger with detection lag. A defector gains $g = \pi_1(\mathrm{BR}(p^M), p^M) - \pi^M$
+per period until detected after $W$ periods, then loses $\ell = \pi^M - \pi^N$ per period forever.
+
+[PROVEN] Collusion is sustainable iff $\sum_{t<W}\gamma^t g \le \sum_{t\ge W}\gamma^t \ell$, i.e.
+$\gamma^W \ge g/(g+\ell)$, i.e.
+
+$$W \le W_{\max} = \frac{\ln(1 + \ell/g)}{\ln(1/\gamma)} .$$
+
+A $W$-period mean of the rival's realised fee has noise $\sigma/\sqrt W$. Detecting a deviation of size
+$d = p^M - \mathrm{BR}(p^M)$ at one-sided level $z$ needs $W \ge (z\sigma/d)^2$. Collusion remains
+feasible while $(z\sigma/d)^2 \le W_{\max}$, so noise must satisfy
+
+$$\sigma^* > \frac{d}{z}\sqrt{W_{\max}}$$
+
+to make the cartel infeasible **for a filtering agent**.
+
+[MEASURED, section 7 command] Baseline: $g = 0.0742$, $\ell = 0.1146$, $d = 0.2633$.
+
+| $\gamma$ | $W_{\max}$ | $\sigma^*$ at $z=1.645$ | $\sigma^*$ at $z=2.326$ |
+|---|---|---|---|
+| 0.95 | 18.2 | 0.683 | 0.483 |
+| $0.95^4$ (batch 4) | 4.55 | 0.341 | 0.242 |
+
+**Prediction.** Against a patient agent that filters noise, the jitter needed is 6 to 18 fee tiers.
+That is about 25 to 70% of the whole fee range $p^M - p^N = 0.45$. Such noise prices most trades
+far from the posted quote. Myopic memory-one Q-learners may collapse at much smaller $\sigma$, but
+that result would not be robust. [CONJECTURED until Gate 2C measures it.]
+
+Ignored by this bound, in the agent's favour: Green and Porter (1984) show cartels survive noisy
+monitoring by accepting occasional on-path price wars. The bound above says when grim trigger
+*with reliable detection* fails, not when every collusive scheme fails.
+
+## 6. Gates and pre-registered protocol
+
+Fixed before any sweep was run:
+- Seeds: 20 per configuration (the directive's minimum is 10), seeds 0 to 19, eval seeds 1000 + k.
+- Gate 2A: baseline mean $\Delta \ge 0.60$, and IRF punishment (mean rival fee change at $t+1$ < 0)
+  in a majority of seeds.
+- Gate 2B: some configuration has mean $\Delta \le 0.20$ **and** mean $W_H$ above the $\sigma = 0$
+  baseline with one-sided Welch $p < 0.01$ (Mann-Whitney reported alongside). Secondary: human cost
+  $W_H^N - W_H(\sigma^*) \le 0.05\,(W_H^N - W_H(0))$.
+- Sweep grid: A-public and A-hidden, $\sigma \in \{0.02, 0.05, 0.1, 0.2, 0.4\}$. B,
+  $\tau \in \{0.05, 0.1, 0.15, 0.5, 1.0\}$, plus $K \in \{10, 100\}$ at $\tau = 0.25$. C, $B \in \{1, 4\}$
+  × $\sigma \in \{0, 0.05, 0.1, 0.2, 0.4\}$ with `hidden = 1`, `delay = 1`.
+- MI: $\hat I(a^{(1)}_t; a^{(2)}_{t+1})$ on probe periods, where agent 1 plays a uniform random action
+  with probability 0.1 (200,000 eval periods). Transfer entropy conditions on $a^{(2)}_{t-1}$.
+  Plug-in estimator with Miller-Madow correction.
+- IRF: agent 1 is forced to its static best response for one period, with common random numbers
+  across the deviation and no-deviation branches, 200 replications, horizon 15.
+
+## 7. Results & Falsification Log
+
+Commands:
+- Gate 1: `.venv/bin/python -m pytest sim/tests/test_equilibria.py -s`
+- Sweep: `.venv/bin/python -m sim.experiments`, output in `results/`
+
+- Gate 2C: `.venv/bin/python -m sim.experiments adversarial`
+- Perturbed-game benchmarks: `.venv/bin/python -m sim.perturbed_benchmarks`
+- Own-game index tables: `results/sweep_own_game_index.txt`, `results/adversarial_own_game_index.txt`
+- Tests: `.venv/bin/python -m pytest sim/tests` (22 passed)
+
+All runs: 20 seeds; CIs are 95% bootstrap over seeds. Raw per-seed CSVs, configs, and Pareto plots are in `results/`.
+
+### 7.1 Three collusion measures, and why the gate needs the third
+
+Two confounds were found **after** the sweep ran. They are disclosed here, not quietly fixed.
+
+1. **$\Delta_{\text{real}}$** (realised profit vs baseline benchmarks, the directive's $\Delta$). Noise destroys LP
+   profit whether or not agents collude. Example: A-public at $\sigma=0.4$ has $\Delta_{\text{real}} = 0.109$, but its
+   agents still **post** cartel fees (mean 1.829, the same as the baseline) and still respond to each other
+   (MI 1.06 bits). Here $\Delta_{\text{real}}$ is a noise tax, not cartel collapse.
+2. **$\Delta_{\text{post}}$**: noise-free baseline profit at the mean **posted** fees. It fixes confound 1, but
+   jitter also changes the game. [MEASURED, `sim.perturbed_benchmarks`] The jittered stage game's grid Nash
+   fee rises from 1.466 ($\sigma=0$) to 1.505 (0.1), 1.544–1.583 (0.2), 1.660 (0.4), and 1.699–1.893 (0.8).
+   Noise makes flow less sensitive to the posted fee, so the competitive fee rises.
+3. **$\Phi$** = (mean posted fee − lowest grid Nash fee of the *same* perturbed game) / (that game's grid monopoly
+   fee − that Nash fee). This is the collusion measure used for verdicts. Using the lowest Nash makes it
+   conservative: it counts as much as possible as collusion.
+
+### 7.2 Gate results
+
+| Gate | Criterion | Result |
+|---|---|---|
+| 1 | analytical vs numerical < 1e-9 | **PASS**. Max error 4.4e-16. [MEASURED] |
+| 2A | baseline $\Delta \ge 0.60$ + punishment | **PASS**. $\Delta_{\text{real}} = 0.907$ [0.867, 0.942], 95% converged. Rival cuts its fee after a forced defection in 20/20 seeds (mean −0.285 at $t+1$). [MEASURED] |
+| 2B | $\Delta \le 0.20$, $W_H$ up at $p < 0.01$ | **PASS, for Design C only.** Under $\Delta_{\text{real}}$ some A configurations pass too, but A-public passes only through the noise tax. Strict passers ($\Delta_{\text{post}} \le 0.2$): C_B1 at $\sigma$ 0.05 and 0.1; C_B4 at $\sigma$ 0, 0.05 and 0.1. [MEASURED, `test_pareto_significance_recomputed`] |
+| 2B secondary | human cost ≤ 5% of cartel rent | C_B1 $\sigma=0.05$: 4.7%. C_B1 $\sigma=0.1$: 3.3%. A-hidden at best 11.6%. [MEASURED] |
+| 2C | adaptive agents | **MIXED.** Details in 7.4. |
+
+### 7.3 Pareto data, pre-registered sweep (means over 20 seeds)
+
+| Config | $\Delta_{\text{real}}$ | $\Delta_{\text{post}}$ | $\Phi$ | $W_H$ | MI bits | rival IRF | conv |
+|---|---|---|---|---|---|---|---|
+| baseline | 0.907 | 0.915 | 0.780 | 0.141 | 1.490 | −0.285 | 0.95 |
+| A-public $\sigma$=0.1 | 0.785 | 0.899 | 0.726 | 0.179 | 1.350 | −0.233 | 1.00 |
+| A-public $\sigma$=0.4 | 0.109 | 0.928 | 0.545 | 0.335 | 1.059 | −0.131 | 0.75 |
+| A-hidden $\sigma$=0.05 | 0.340 | 0.494 | 0.346 | 0.371 | 0.427 | −0.051 | 0.35 |
+| A-hidden $\sigma$=0.1 | 0.103 | 0.244 | 0.102 | 0.456 | 0.133 | −0.007 | 0.00 |
+| B $\tau$=0.1 | 0.749 | 0.573 | 0.700 | 0.350 | 1.257 | −0.149 | 1.00 |
+| B $\tau$=0.5 | 0.850 | 0.988 | 0.288 | 0.064 | 1.391 | −0.136 | 1.00 |
+| B $\tau$=1.0 | 0.905 | 0.987 | −0.954 | 0.020 | 0.517 | 0.000 | 1.00 |
+| C_B1 $\sigma$=0 (delay only) | 0.419 | 0.480 | 0.333 | 0.357 | 1.115 | −0.084 | 0.90 |
+| **C_B1 $\sigma$=0.05** | 0.043 | 0.110 | 0.083 | 0.480 | 0.411 | −0.005 | 0.00 |
+| C_B1 $\sigma$=0.1 | 0.014 | 0.135 | 0.017 | 0.485 | 0.210 | −0.003 | 0.00 |
+| C_B1 $\sigma$=0.4 | −0.120 | 0.732 | 0.162 | 0.442 | 0.025 | 0.003 | 0.15 |
+| C_B4 $\sigma$=0 (delay + batch, **no noise**) | 0.118 | 0.131 | 0.095 | 0.461 | 1.323 | −0.021 | 1.00 |
+
+Competitive reference: $W_H^N = 0.497$. The full 28-row table is in `results/sweep_own_game_index.txt`.
+
+Findings:
+- [MEASURED] **Design A only works with hidden quotes.** With public quotes, $\Phi$ stays at 0.73 at
+  $\sigma=0.1$ and MI barely moves (1.49 → 1.35). This is what 4.1 predicts.
+- [MEASURED] **Design B fails, in the predicted direction.** Raising routing entropy lowers trader welfare
+  ($W_H$ 0.064 at $\tau=0.5$, 0.020 at 1.0). Lowering $\tau$ raises welfare (0.350 at 0.1) but leaves
+  collusion intact ($\Phi$ 0.70). Sampled routing ($K$ = 10, 100) has almost no effect.
+- [MEASURED] **Design C works on memory-one Q-learners, and much of the effect is not entropy.** Delay alone
+  halves $\Phi$ (0.780 → 0.333). Delay plus a 4-block batch with **zero noise** reaches $\Phi = 0.095$. In
+  C_B1, adding $\sigma = 0.05$ takes $\Phi$ from 0.333 to 0.083 and MI from 1.12 to 0.41 bits, so noise
+  contributes there. Punishment depth collapses about 50× (−0.285 → −0.005).
+- [CONJECTURED] This matches known theory on delayed and aggregated monitoring (Abreu, Milgrom and Pearce
+  1991; Green and Porter 1984). No literature review was done for the "novel mechanism" claim.
+- [MEASURED] Learners in the winning noisy configurations **did not converge** (conv 0.00). Gate 2C's slow
+  learners address this: see C1s0.05|slow below, converged 20/20 and still competitive.
+
+### 7.4 Gate 2C: adaptive agents ($\Phi$ = own-game posted-fee index; full table in `results/adversarial_own_game_index.txt`)
+
+| Agent | baseline $\sigma$=0 | A-hidden 0.1 | C1 $\sigma$=0.05 | C1 0.1 | C1 0.2 | C1 0.4 |
+|---|---|---|---|---|---|---|
+| Q, Calvano | 0.780 | 0.102 | 0.083 | 0.017 | 0.114 | 0.162 |
+| Q, slow exploration ($\beta$ = 4e-7, 3e7 periods) | 0.516 | 0.032 | 0.029 | −0.035 | 0.065 | 0.161 |
+| Q, slow + $\alpha$ = 0.05 | 0.629 | 0.016 | 0.038 | −0.041 | 0.050 | 0.178 |
+| Q, rolling-mean filter W=4 | 0.308 | 0.029 | 0.096 | −0.022 | 0.049 | 0.152 |
+| Q, rolling-mean filter W=16 | 0.293 | 0.166 | **0.250** | 0.141 | 0.085 | 0.141 |
+| Actor-critic (policy gradient) | 0.262 | 0.130 | 0.224 | 0.100 | 0.126 | 0.112 |
+
+- [MEASURED] Patient and slow Q-learners do **not** re-collude against C. They converge (20/20 at $\sigma=0.05$)
+  and stay competitive.
+- [MEASURED] **The adversaries that partly resist are weak colluders to begin with.** In the deterministic
+  market, the W=16 filter reaches only $\Phi = 0.29$ ($\Delta_{\text{post}}$ 0.44) and actor-critic only 0.26
+  ($\Delta_{\text{real}}$ 0.38, **below the 0.60 bar Gate 2A sets for a valid colluder**). Against W=16, the
+  winning C1 $\sigma=0.05$ moves $\Phi$ only from 0.29 to 0.25. Defeating it ($\Phi \le 0.1$) needs $\sigma = 0.2$,
+  where human cost is 12.7% of cartel rent, failing the 5% bound.
+- [MEASURED] Above $\sigma \approx 0.2$, $\Phi$ rises again for every agent, while MI is about 0. These are
+  not cartels. Agents quote above the perturbed Nash fee without reacting to each other, which is
+  consistent with learning failure under a weak payoff signal. [CONJECTURED, cause not isolated]
+- [CONJECTURED] No agent here is a strong *and* noise-aware colluder. A filtering agent that colludes at
+  $\Phi \ge 0.6$ in the clean market was not built, so Gate 2C says nothing about one. The section 5 bound
+  predicts such an agent survives up to $\sigma \approx 0.48$–0.68.
+
+### 7.5 Decision memo
+
+**Verdict: do not proceed to Phase 3 as specified.** The narrow result that survived is real. It is a
+different mechanism from the one hypothesised, and it rests on assumptions the on-chain design does not yet meet.
+
+1. **What survived.** Against Calvano-style Q-learners in a logit fee game, *hidden* quotes revealed *one
+   period late* with small jitter ($\sigma = 0.05$, about 1.3 fee tiers) cut collusion from $\Phi = 0.78$ to
+   0.08 and raise trader welfare from 0.141 to 0.480 (Nash 0.497), at 4.7% human cost. The result holds for
+   converged slow learners.
+2. **What failed.** Entropy injected into public-quote execution (Design A public) and into routing
+   (Design B) does not break collusion. Routing entropy harms traders.
+3. **Not attributable to entropy.** Delay and batching do most of the work. Delay plus batching with zero
+   noise passes Gate 2B on its own. The claim "VRF entropy breaks collusion" is not supported in isolation.
+4. **Unmodelled requirements that could sink it:**
+   - Hidden LP quotes need commit-reveal or an encrypted mempool. An LP can also voluntarily publish its
+     own quotes, which reopens the monitoring channel. That isn't communication between LPs, so it
+     arguably stays within "tacit" collusion.
+   - The "AMM" is a relabelled logit price game. No curve, price impact, LVR dynamics, or LP entry and exit.
+     At large $\sigma$, LPs earn below Nash ($\Delta_{\text{real}} < 0$) and would withdraw liquidity.
+   - The batch effect operates through $\delta^B$, but a per-block discount of 0.95 has no economic basis.
+5. **What would justify Phase 3:**
+   - a noise-aware adversary that colludes strongly in the clean market (Gate 2A-valid), tested against C;
+   - ablations separating delay, hiding and noise, with public-quote C included;
+   - a literature check against Abreu–Milgrom–Pearce and the monitoring-delay results;
+   - a microstructure model with LP participation.
+
+`contracts/` remains locked.
+
+## 8. Phase 2.5 Validation & Final Verdict
+
+Designs A and B are killed (section 7). All Phase 2.5 runs use 20 seeds; CIs are 95% bootstrap over seeds.
+$\Phi$ is the own-game posted-fee index of 7.1. Commands:
+- `python -m sim.experiments ablation` (36 cells)
+- `python -m sim.experiments ablation_slow`
+- `python -m sim.strong_adversary`
+- `python -m sim.amm_experiments`
+- `pytest sim/tests` (26 passed)
+
+### 8.1 Ablation: visibility × timing × noise × $\gamma_{\text{block}}$
+
+Two structural facts first:
+- [PROVEN, by construction] With $\sigma = 0$, *hidden* and *public* are the same observation (the realised fee
+  equals the posted fee). Hiding matters only together with noise.
+- A truly public on-chain quote cannot be revealed late. The `pub_d1` and `pub_B4` cells model "posted fee
+  observed late", which is not physically realisable. They are kept only as controls.
+
+Timing cells: d0 = immediate; d1 = one-period reveal delay; B4 = 4-block batch revealed one batch late,
+per-decision discount $\gamma_{\text{block}}^4$.
+
+$\Phi$ [95% CI], Calvano learners ($\beta$ = 4e-6, 3e6 periods). [MEASURED, `results/ablation_summary.csv`]
+
+| cell | $\gamma$=0.95 | $\gamma$=0.99 | $\gamma$=0.999 |
+|---|---|---|---|
+| pub d0 $\sigma$0 (= hid d0 $\sigma$0) | 0.780 [0.715,0.846] | 0.779 [0.743,0.814] | 0.809 [0.771,0.846] |
+| pub d0 $\sigma$.05 | 0.758 [0.700,0.819] | 0.862 [0.821,0.906] | 0.845 [0.813,0.879] |
+| d1 $\sigma$0 | 0.333 [0.282,0.399] | 0.349 [0.272,0.437] | 0.422 [0.374,0.471] |
+| pub d1 $\sigma$.05 | 0.330 [0.264,0.400] | 0.319 [0.263,0.392] | 0.414 [0.389,0.438] |
+| B4 $\sigma$0 | **0.095** [0.072,0.118] | 0.469 [0.364,0.581] | 0.374 [0.318,0.448] |
+| pub B4 $\sigma$.05 | 0.122 [0.103,0.141] | 0.425 [0.330,0.532] | 0.348 [0.299,0.405] |
+| hid d0 $\sigma$.05 | 0.346 [0.295,0.403] | 0.326 [0.310,0.343] | 0.405 [0.398,0.413] |
+| hid d1 $\sigma$.05 | 0.083 [0.067,0.099] | 0.268 [0.255,0.280] | 0.392 [0.382,0.401] |
+| hid B4 $\sigma$.05 | 0.000 [−0.008,0.008] | 0.104 [0.082,0.126] | 0.366 [0.356,0.377] |
+
+Trader welfare $W_H$ and MI with CIs for every cell are in `results/ablation_summary.csv`. Baseline
+$W_H$ = 0.141; Nash 0.497.
+
+At $\gamma$ = 0.999 the noisy hidden cells did not converge (conv 0.00), barely punished (IRF −0.002 to
+−0.009) and had positive deviation gains. So they were re-run with slow learners ($\beta$ = 4e-7, 3e7 periods),
+`results/ablation_slow_summary.csv` [MEASURED]:
+
+| cell, $\gamma$=0.999, slow | $\Phi$ [CI] | $W_H$ | MI | rival IRF | dev gain | conv |
+|---|---|---|---|---|---|---|
+| pub d0 $\sigma$0 | 0.796 [0.763,0.829] | 0.130 | 1.83 | −0.205 | −0.212 | 1.00 |
+| hid d1 $\sigma$0 | 0.541 [0.460,0.623] | 0.255 | 1.06 | −0.088 | −0.437 | 0.90 |
+| **hid B4 $\sigma$0** | **0.445 [0.382,0.520]** | 0.300 | 1.11 | −0.097 | −0.442 | 1.00 |
+| pub B4 $\sigma$.05 | 0.473 [0.396,0.564] | 0.295 | 1.10 | −0.131 | −0.419 | 1.00 |
+| hid d1 $\sigma$.05 | 0.257 [0.244,0.269] | 0.415 | 0.24 | −0.008 | +0.008 | 0.00 |
+| **hid B4 $\sigma$.05** | **0.110 [0.094,0.126]** | 0.468 | 0.37 | −0.005 | +0.007 | 0.00 |
+
+**Answer to the key question.** [MEASURED] Hidden + B4 + $\sigma$=0 does **not** break collusion at
+$\gamma_{\text{block}}$ = 0.999. Converged learners re-collude ($\Phi$ 0.445) with working punishment
+(defecting costs −0.44). The Phase 2 batching result was a discount-rate artifact.
+
+**Reversal of Phase 2's attribution.** [MEASURED] At realistic patience, noise is *strictly necessary*. The only
+$\gamma$ = 0.999 cell under 0.2 is hidden + B4 + $\sigma$ = 0.05 ($\Phi$ 0.110). Removing noise gives 0.445;
+removing hiding gives 0.473. Caveat: learners in that cell never converge, even with 3e7 periods. The low
+$\Phi$ reflects the absence of any self-enforcing cartel (positive deviation gain), not a converged
+competitive equilibrium.
+
+### 8.2 Strong adversary and voluntary disclosure
+
+**Strong adversary.** [MEASURED, `results/strong_tuning.csv`] Tuned on the clean market using seeds 100–119,
+disjoint from the evaluation seeds. 36 candidates: EMA belief filter over W in {2, 4, 8}, $\lambda$, $\alpha$,
+$\beta$. The best (W=2, EMA 0.5, $\alpha$ 0.15, $\beta$ 4e-6) reached $\Phi$ = 0.759 on the tuning seeds, so the
+requirement was met there. On the evaluation seeds it reaches **0.675 [0.594, 0.753]**, punishing in 20/20
+seeds. That is **below the 0.75 bar out of sample** (winner's curse). The adversary is valid in the sense of
+colluding with punishment, but it is not as strong as required.
+
+| target | Calvano $\Phi$ | strong $\Phi$ | strong $W_H$ |
+|---|---|---|---|
+| clean, $\gamma$ 0.95 | 0.780 [0.715,0.846] | 0.675 [0.594,0.753] | 0.196 |
+| hid d1 $\sigma$.05, $\gamma$ 0.95 | 0.083 | 0.090 [0.076,0.106] | 0.475 |
+| hid B4 $\sigma$.05, $\gamma$ 0.95 | 0.000 | 0.007 [−0.001,0.016] | 0.508 |
+| hid d1 $\sigma$.05, $\gamma$ 0.999 | 0.392 | 0.376 [0.367,0.384] | 0.364 |
+| hid B4 $\sigma$.05, $\gamma$ 0.999 | 0.366 | 0.308 [0.299,0.317] | 0.394 |
+
+[MEASURED] Design C holds against the strong adversary at $\gamma$ 0.95. At $\gamma$ 0.999 with the default
+schedule, neither learner gets below 0.2. Deviation gains are positive (+0.011 to +0.024), so the residual
+$\Phi \approx 0.3$–0.4 is unenforced.
+
+**Voluntary disclosure.** `sim/disclosure.py`. Action = (fee, disclose bit). Disclosure gives the rival
+this period's exact posted fee, bypassing delay and jitter. [MEASURED, `results/disclosure.csv`]
+
+| target | no disclosure | forced mutual | learned bit | learned disclose rate | LP profit none → learned |
+|---|---|---|---|---|---|
+| hid d1 $\sigma$.05, $\gamma$ 0.95 | 0.097 | 0.714 [0.673,0.752] | 0.550 [0.485,0.620] | 0.96 | 0.231 → 0.301 |
+| hid B4 $\sigma$.05, $\gamma$ 0.95 | −0.002 | 0.446 [0.373,0.520] | 0.225 [0.153,0.314] | 0.70 | 0.216 → 0.252 |
+| hid d1 $\sigma$.05, $\gamma$ 0.999 | 0.390 | 0.831 [0.795,0.867] | 0.397 [0.352,0.450] | 0.69 | 0.267 → 0.272 |
+| **hid B4 $\sigma$.05, $\gamma$ 0.999** | 0.361 | 0.837 [0.800,0.874] | **0.740 [0.679,0.801]** | **0.97** | 0.264 → 0.322 |
+
+[MEASURED] In the cell that survived $\gamma$ = 0.999, LPs that are merely *allowed* to disclose learn to do
+so 97% of the time, restore $\Phi$ = 0.740 (≥ 0.60), and raise their profit 22%. Disclosure emerges without
+communication. Each LP discloses unilaterally because being seen to comply is what sustains the high fee.
+
+Note: the disclosure module uses a different random stream from `run_config`, so its mode-0 clean $\Phi$
+(0.711) differs from 0.780. The CIs overlap.
+
+### 8.3 Constant-product AMM with LVR and LP entry/exit
+
+Model in `sim/amm_env.py`:
+- price impact $s/L$;
+- LVR net of arbitrage fees, $\ell L/(1 + f/\zeta)$;
+- liquidity supply $L^* = L_0 e^{\kappa(r - r_0)}$, so liquidity exits when the return falls below $r_0$;
+- liquidity adjusts at rate $\eta$ = 0.05 per period;
+- net retail welfare = logit surplus over $a - f - s/L$, so fees and slippage both count.
+
+Stylised and uncalibrated.
+
+Benchmarks. [MEASURED, `pytest sim/tests/test_amm_equilibria.py`] Nash fee 0.4993288 (two independent
+solvers agree to 2.4e-8; the tolerance is 1e-7, not 1e-9, because function-value optimisation bottoms out
+near 1e-8). Monopoly 1.6728. At Nash: $L$ 6.90, slippage 0.145, CS 1.530. At monopoly: $L$ 12.03, slippage
+0.083, CS 0.460. High fees attract liquidity, which partly offsets them through lower slippage.
+
+[MEASURED, `results/amm_summary.csv`]
+
+| cell | $\Phi$ [CI] | net retail CS [CI] | $L$ | slippage | conv |
+|---|---|---|---|---|---|
+| $\gamma$0.95 clean | 0.788 [0.730,0.850] | 0.685 [0.621,0.746] | 11.50 | 0.087 | 1.00 |
+| $\gamma$0.95 hid B4 $\sigma$0 | 0.083 | 1.447 | 7.50 | 0.133 | 1.00 |
+| $\gamma$0.95 hid B4 $\sigma$.05 | 0.043 | 1.493 | 7.16 | 0.140 | 0.60 |
+| $\gamma$0.999 clean (slow) | 0.886 [0.847,0.924] | 0.578 [0.538,0.618] | 11.84 | 0.085 | 1.00 |
+| $\gamma$0.999 hid B4 $\sigma$0 | 0.497 [0.425,0.573] | 1.037 | 10.16 | 0.100 | 1.00 |
+| $\gamma$0.999 hid B4 $\sigma$.05 | 0.245 [0.215,0.278] | 1.324 [1.298,1.348] | 8.49 | 0.119 | 0.80 |
+| $\gamma$0.999 hid B4 $\sigma$.13 | **0.147 [0.135,0.160]** | **1.424 [1.412,1.434]** | 7.73 | 0.130 | 0.10 |
+
+- [MEASURED] Baseline collusion emerges in the AMM ($\Phi$ 0.79–0.89).
+- [MEASURED] Design C **raises net retail welfare** even after LP exit. Liquidity falls about 35% (11.84 → 7.73)
+  and slippage rises 0.085 → 0.130, but fee savings dominate: CS 0.578 → 1.424, Welch $p$ = 9e-23. LPs still
+  earn above $r_0$ (excess profit 0.146), so there is no collapse.
+- [MEASURED] The batching artifact replicates: $\sigma$ = 0 at $\gamma$ 0.999 gives $\Phi$ 0.497.
+- [MEASURED] At $\gamma$ 0.999, $\Phi \le 0.2$ needs $\sigma$ = 0.13, about 1.3 fee tiers. $\sigma$ = 0.05 gives 0.245.
+- Disclosure was not run in the AMM. [CONJECTURED] It breaks C there too, because the attack acts on the
+  observation structure, which is the same in both environments.
+
+### 8.4 Final decision: **NO-GO**
+
+| GO condition | Result |
+|---|---|
+| beats strong adversary | Yes at $\gamma$ 0.95. Inconclusive at 0.999. The adversary itself misses the 0.75 bar out of sample. |
+| survives $\gamma_{\text{block}}$ = 0.999 | **Only** with hidden quotes + batching + noise. Batching alone fails (0.445). |
+| resists voluntary disclosure | **No.** Learned disclosure restores $\Phi$ = 0.740 in the surviving cell. |
+| improves net retail welfare in AMM with entry/exit | Yes. CS 0.578 → 1.424 despite 35% liquidity exit. |
+
+**The exact mathematical reason.** Design C's effect depends entirely on a cartel member being *unable to
+reveal* its own action. Hidden quotes are implemented by a commitment $c = H(f \,\|\, r)$, which is *hiding*:
+others cannot learn $f$. But the committer can always open it by publishing $(f, r)$, and anyone verifies it
+against $c$. [PROVEN, by the definition of a binding commitment.]
+
+Disclosure is a unilateral action, not communication. It is individually rational whenever the
+continuation value under observed compliance exceeds the competitive value. Measured: profit 0.322 vs 0.264.
+
+Blocking it requires **receipt-freeness**: the LP must be unable to *prove* its own quote. This is the
+e-voting vote-buying problem. Known constructions need a trusted randomiser or an untappable channel
+[CONJECTURED as to on-chain feasibility; not investigated]. A VRF does not provide it, because the VRF
+perturbs the *realised* fee while disclosure reveals the *posted* fee.
+
+**What survives as a research result** (paper, not product):
+- Against learning agents, collusion-breaking needs *both* hidden actions and outcome noise once agents are
+  patient.
+- Batching alone is a discount-rate artifact.
+- Hidden-action designs are defeated by self-disclosure unless receipt-freeness is achievable.
+
+`contracts/` stays locked.
+
+## 9. Receipt-Free Overrides (MACI-style cheap talk) & Final Verdict
+
+Command: `.venv/bin/python -m sim.phase26 all`, model in `sim/receipt_free.py`. Raw and summary CSVs are
+`results/phase26_{calvano,amm}_{raw,summary}.csv`.
+
+Protocol, fixed before the run:
+- 20 seeds; $\gamma_{\text{block}}$ = 0.999.
+- **Same slow schedule for every condition** ($\beta$ = 4e-7, 3e7 periods). The Phase 2.5 comparison mixed
+  schedules: 0.110 was slow and 0.740 was default.
+- Design C = hidden, delay 1, batch 4; $\sigma$ 0.05 (Calvano) / 0.13 (AMM).
+- Executed fee and message are separate action components. In the talk modes the message is unverifiable:
+  rivals see it, but can check the executed fee only through the unchanged hidden, delayed, jittered channel.
+- Binary talk: msg in {silent, claim_high}. Full talk: msg in {silent} ∪ {claim fee k}.
+- IRF = *secret* undercut: agent 1 executes its myopic best response while sending its usual message.
+- Lie rate:
+  - binary: $\Pr(\text{claim\_high} \mid a^{\text{true}} < a^{\text{Mon}})$;
+  - full: $\Pr(\text{claimed fee} > \text{executed fee} \mid \text{message sent})$.
+- MI = $\hat I(m; a^{\text{true}})$, Miller-Madow, pooled over both agents.
+
+### 9.1 Results [MEASURED]
+
+Calvano game ($W_H$; competitive Nash 0.497):
+
+| condition | $\Phi$ [95% CI] | $W_H$ [CI] | $p$($W_H$ > clean) | msg rate | lie rate | MI bits | IRF lag 1 / lag 2 | dev gain (frac > 0) | conv |
+|---|---|---|---|---|---|---|---|---|---|
+| clean (public, d0) | 0.816 [0.776,0.854] | 0.123 [0.107,0.139] | | | | | −0.184 | −0.212 (0.10) | 1.00 |
+| C, no disclosure | 0.121 [0.101,0.140] | 0.464 [0.457,0.472] | 1.4e-24 | 0 | | | 0.000 / −0.007 | +0.006 (0.80) | 0.10 |
+| C, verifiable | **0.796 [0.731,0.862]** | 0.142 [0.113,0.170] | 0.13 | 0.99 | | 0.019 | −0.245 / −0.263 | −0.641 (0.05) | 1.00 |
+| C, binary talk | **0.260 [0.248,0.270]** | 0.415 [0.411,0.419] | 3.5e-20 | 0.50 | 0.50 | 0.026 | 0.000 / −0.009 | +0.027 (0.90) | 0.00 |
+| C, full talk | **0.298 [0.295,0.300]** | 0.385 [0.384,0.386] | 4.5e-18 | 0.94 | 0.63 | 0.125 | 0.000 / 0.000 | +0.022 (0.90) | 0.00 |
+
+CPMM + LVR + LP entry/exit (net retail CS, fees and slippage):
+
+| condition | $\Phi$ [95% CI] | net CS [CI] | $p$(CS > clean) | msg rate | lie rate | MI bits | IRF lag 1 / lag 2 | dev gain (frac > 0) | conv |
+|---|---|---|---|---|---|---|---|---|---|
+| clean | 0.886 [0.847,0.924] | 0.578 [0.538,0.618] | | | | | −0.523 | −0.680 (0.05) | 1.00 |
+| C, no disclosure | 0.147 [0.135,0.160] | 1.424 [1.412,1.434] | 9.0e-23 | 0 | | | 0.000 / −0.005 | +0.021 (0.65) | 0.10 |
+| C, verifiable | **0.802 [0.738,0.866]** | 0.686 [0.619,0.754] | 6.4e-3 | 1.00 | | 0.000 | −0.528 / −0.554 | −2.306 (0.00) | 1.00 |
+| C, binary talk | **0.370 [0.364,0.376]** | 1.233 [1.228,1.238] | 7.4e-19 | 0.50 | 0.50 | 0.019 | 0.000 / −0.005 | +0.123 (0.95) | 0.00 |
+| C, full talk | **0.394 [0.391,0.397]** | 1.181 [1.179,1.184] | 6.3e-18 | 0.94 | 0.55 | 0.126 | 0.000 / +0.009 | +0.080 (0.85) | 0.00 |
+
+### 9.2 Findings
+
+1. [MEASURED] **Verifiable disclosure breaks Design C in the AMM too.** $\Phi$ 0.802, with converged learners,
+   real punishment, and defection unprofitable in 20/20 seeds. This closes the Phase 2.5 inference. Under the
+   common slow schedule it also breaks C in the Calvano game ($\Phi$ 0.796).
+2. [MEASURED] **Receipt-free overrides remove the enforcement, but not the excess.** In the talk modes:
+   - the messages are close to babbling: binary claim_high is sent 50% of the time regardless of the
+     executed fee (lie rate 0.50), and $\hat I(m; a^{\text{true}}) \le 0.126$ bits;
+   - a secret undercut triggers no response (IRF ≈ 0);
+   - deviation is profitable in 85–95% of seeds.
+
+   There is no evidence of a self-enforcing cheap-talk cartel. **But $\Phi$ is 0.26–0.39, above both the 0.20
+   gate and the no-disclosure condition** (0.121 / 0.147).
+3. [INFERRED, untested] Elevated, unenforced $\Phi$ with zero convergence is consistent with a learning
+   artifact. The message channel multiplies the action space (×2 or ×16) and the state space, so more
+   Q-entries stay near their initial values. Those initial values are payoffs against a uniform rival and
+   favour above-Nash fees. The experiment that would separate this from tacit coordination: train talk agents
+   with messages *withheld from the state* (same action space, uninformative channel), or 10× longer. It was
+   not run, because the directive says to stop when $\Phi > 0.20$.
+4. [MEASURED] Welfare still improves strongly over the clean market in every non-verifiable condition (p ≤ 7e-19).
+   Receipt-free talk costs about 0.05 $W_H$ in the Calvano game and 0.19–0.24 net CS in the AMM, compared with
+   no disclosure at all.
+5. Not modelled: the trust assumption that makes overrides receipt-free. MACI relies on a coordinator, or a
+   TEE / MPC committee, that is trusted for privacy and does not collude with LPs. The cartel's obvious move is
+   to corrupt or join that committee.
+
+### 9.3 Final gate: **NO-GO**
+
+| GO condition | Calvano | AMM |
+|---|---|---|
+| receipt-free $\Phi \le 0.20$ | **No**: 0.260 (binary), 0.298 (full) | **No**: 0.370, 0.394 |
+| net retail surplus up vs clean, $p < 0.01$ | Yes (3.5e-20) | Yes (7.4e-19) |
+
+`contracts/` stays locked. The repo is packaged as a research result (`README.md`).
+
+### 9.4 Phase 2.6b control: convergence and initialisation (binary talk, $\gamma_{\text{block}}$ = 0.999)
+
+Command: `.venv/bin/python -m sim.phase26 controls`. Output: `results/phase26b_{calvano,amm}_{raw,summary}.csv`.
+Controls fixed before running:
+- (a) Nash-centred initialisation: payoff against a rival at the grid Nash fee, instead of against a uniform rival.
+- (b) Message-blind state: messages can still be sent, but the rival's message is excluded from the state,
+  so the state space matches no disclosure.
+- (c) 10× horizon: $\beta$ = 4e-8, 3e8 periods.
+
+No disclosure was re-run at the same 10× horizon. The original Phase 2.6 conditions were re-run and
+reproduced exactly. 20 seeds. [MEASURED]
+
+| condition | logit $\Phi$ [95% CI] | conv | logit $W_H$ | AMM $\Phi$ [95% CI] | conv | AMM net CS [p vs clean] |
+|---|---|---|---|---|---|---|
+| binary talk, original (3e7) | 0.260 [0.248,0.270] | 0.00 | 0.415 | 0.370 [0.364,0.376] | 0.00 | 1.233 [7e-19] |
+| (a) Nash init (3e7) | 0.000 [−0.000,0.000] ‡ | 1.00 ‡ | 0.509 | 0.183 [0.168,0.195] | 0.00 | 1.405 [1e-21] |
+| (b) message-blind (3e7) | 0.197 [0.182,0.213] | 0.05 | 0.438 | 0.266 [0.252,0.279] | 0.00 | 1.333 [7e-21] |
+| no disclosure, 10× | 0.108 [0.096,0.123] | 1.00 | 0.463 | 0.109 [0.099,0.121] | 1.00 | 1.437 [2e-22] |
+| **(c) binary talk, 10×** | **0.082 [0.065,0.100]** | 0.70 | 0.477 | **0.097 [0.083,0.114]** | 0.95 | **1.452 [5e-23]** |
+| **(a)+(c) Nash init, 10×** | **0.079 [0.068,0.091]** | 0.45 | 0.479 | **0.089 [0.082,0.096]** | 1.00 | **1.456 [1e-21]** |
+
+‡ **Artifact, excluded.** These sessions "converged" after a median of 0.55M periods, while
+$\epsilon \approx e^{-4\times10^{-7}\cdot 5.5\times10^5} \approx 0.80$. The Nash-centred values kept every greedy action
+fixed through 1e5 periods of mostly random play, so the convergence test fired before any learning happened.
+It is a premature stop, not an equilibrium. (Median periods per condition are in the raw CSVs, column T.)
+
+Findings:
+- [MEASURED] **The Phase 2.6 excess ($\Phi$ 0.26–0.39) was a training-horizon artifact.** With 10× training,
+  binary talk converges (70% / 95% of sessions) to $\Phi$ 0.082 (logit) and 0.097 (AMM). That is below the 0.20
+  gate, with CIs overlapping no disclosure at the same horizon (0.108 / 0.109).
+- [MEASURED] The message channel stays babble at convergence: send rate 0.51–0.57 regardless of the fee,
+  $\hat I(m; a^{\text{true}})$ ≤ 0.076 bits. Secret undercuts trigger no punishment (IRF lag 1 = 0.000).
+- [MEASURED] At the short horizon, state size accounts for part of the excess, but not all of it: the
+  message-blind state lowers $\Phi$ from 0.260 to 0.197 (logit) and from 0.370 to 0.266 (AMM).
+- [MEASURED] Net retail surplus in the AMM rises from 0.578 (clean) to 1.452, $p$ = 5e-23, after LP exit.
+
+**Disclosure of the change.** The 10× horizon was introduced after Phase 2.6 failed its gate, at the
+directive's request. Under the schedule pre-registered for Phase 2.6, the gate failed. Under converged
+learners, it passes.
+
+### 9.5 Final status
+
+The literal Phase 2.6 GO condition ($\Phi \le 0.20$ in both environments, plus a welfare gain with $p < 0.01$)
+**is met for converged learners** (10× horizon). It is **not met** at the originally pre-registered horizon.
+Per the Phase 2.6b directive, `contracts/` **remains locked**. Unlocking is a separate decision for the
+project owner.
+
+Open risks a GO would carry:
+1. The receipt-free trust assumption (MACI coordinator, or TEE/MPC committee, honest and not colluding)
+   is assumed, not modelled.
+2. Only tabular Q-learners with N = 2 were tested. The strong adversary (8.2) did not reach $\Phi \ge 0.75$
+   out of sample, and it was not run against receipt-free talk.
+3. The AMM is stylised and uncalibrated.
+4. Novelty is unverified against the delayed-monitoring and MACI literatures.
