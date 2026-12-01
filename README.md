@@ -67,6 +67,16 @@ forge test --match-test "test_gas" -vv   # per-action and per-batch gas, mock an
 ```
 forge-std (v1.9.4) is vendored under `contracts/lib/forge-std`; `foundry.toml` sets `offline = true`.
 
+## Paper (`paper/`)
+
+*The Receipt-Freeness Barrier: Breaking Algorithmic Collusion in Automated Market Makers*: a 13-page preprint
+draft. All of its numbers, tables and figures are generated from `results/`.
+```
+.venv/bin/python paper/collect_impl_metrics.py   # re-measures circuit, gas and test counts -> results/implementation_metrics.json
+.venv/bin/python paper/build_figures.py          # figures/*.pdf, generated/tables/*.tex, generated/numbers.tex
+cd paper && latexmk -pdf main.tex
+```
+
 ## Limits
 - Tabular Q-learning and actor-critic only, with N = 2 LPs.
 - The AMM is stylised and uncalibrated.

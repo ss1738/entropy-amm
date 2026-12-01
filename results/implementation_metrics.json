@@ -1,0 +1,71 @@
+{
+ "tests": {
+  "python": 26,
+  "noir": 12,
+  "foundry": {
+   "passed": 43,
+   "failed": 0,
+   "suites": {
+    "EntropyAMMFuzzTest": 6,
+    "ZKBatchVerifierTest": 10,
+    "EntropyAMMTest": 21,
+    "EntropyAMMInvariantTest": 6
+   },
+   "invariant_runs": 256,
+   "invariant_calls": 16384,
+   "invariant_reverts": 0,
+   "fuzz_runs": [
+    1000
+   ]
+  }
+ },
+ "circuit": {
+  "acir_opcodes": 474,
+  "gates": 15155,
+  "proof_bytes": 8000,
+  "public_inputs": 47,
+  "max_overrides": 4,
+  "gate_scaling": {
+   "1": 6697,
+   "2": 9517,
+   "4": 15155,
+   "8": 26433,
+   "16": 48989
+  },
+  "warm_prove_ms": {
+   "min": 77.41912500205217,
+   "max": 87.1863749998738,
+   "median": 78.15883399962331,
+   "runs": 5
+  }
+ },
+ "gas": {
+  "verify_batch": 2424386,
+  "settle_real": {
+   "1": 2493399,
+   "8": 2689041,
+   "32": 3299227,
+   "64": 4112537
+  },
+  "settle_mock": {
+   "1": 84607,
+   "8": 284113,
+   "32": 893350,
+   "64": 1705820
+  },
+  "submit_override": 30635,
+  "submit_swap": 58570
+ },
+ "runtime_bytes": {
+  "HonkVerifier": 18388,
+  "EntropyAMM": 14475,
+  "ZKBatchVerifier": 1831
+ },
+ "proof_calldata_gas": 122144,
+ "public_vrf_leak_trials": 2000,
+ "tool_versions": {
+  "nargo": "nargo version = 1.0.0",
+  "bb": "6.0.0",
+  "forge": "forge Version: 1.7.1"
+ }
+}

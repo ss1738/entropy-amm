@@ -1,0 +1,19 @@
+\begin{tabular}{lr}
+\toprule
+Metric & Value \\
+\midrule
+Circuit size (UltraHonk gates / ACIR opcodes) & 15{,}155 / 474 \\
+Public inputs (plus 8 pairing-point limbs in the verifier) & 47 \\
+Proof size & 8{,}000 B \\
+Warm proving, median of 5 runs [min, max] & 78 ms [77{,} 87] \\
+HonkVerifier runtime bytecode (EIP-170 limit 24,576) & 18{,}388 B \\
+EntropyAMM runtime bytecode & 14{,}475 B \\
+verifyBatch gas & 2{,}424{,}386 \\
+Proof calldata gas (EIP-2028 pricing) & 122{,}144 \\
+settleBatch gas, real proof, 1 swap (distinct traders) & 2{,}493{,}399 \\
+settleBatch gas, real proof, 8 swaps (distinct traders) & 2{,}689{,}041 \\
+settleBatch gas, real proof, 32 swaps (distinct traders) & 3{,}299{,}227 \\
+settleBatch gas, real proof, 64 swaps (distinct traders) & 4{,}112{,}537 \\
+submitSwap / submitEncryptedOverride gas & 58{,}570 / 30{,}635 \\
+\bottomrule
+\end{tabular}
