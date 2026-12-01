@@ -75,10 +75,10 @@ def forge_logs():
     settle_real = dict(zip((1, 8, 32, 64), grab(r"settleBatch gas, real proof, 4 overrides, swaps = \d+ (\d+)")))
     settle_mock = dict(zip((1, 8, 32, 64), grab(r"settleBatch gas \(distinct traders\), swaps = \d+ (\d+)")))
     return dict(
-        verify_batch=grab(r"verifyBatch gas \(47 public inputs\) (\d+)")[0],
+        verify_batch=grab(r"verifyBatch gas \(\d+ public inputs\) (\d+)")[0],
         settle_real=settle_real,
         settle_mock=settle_mock,
-        submit_override=grab(r"submitEncryptedOverride gas \(9 fields, on-curve check, 1 hash slot\) (\d+)")[0],
+        submit_override=grab(r"submitEncryptedOverride gas \(9 fields, on-curve check, 1 hash slot(?:, bond)?\) (\d+)")[0],
         submit_swap=grab(r"submitSwap gas \(warm batch\) (\d+)")[0],
     )
 
@@ -115,7 +115,8 @@ def main():
     leak_n = int(re.search(r"uint256 N = (\d+);", (CONTRACTS / "test" / "EntropyAMM.t.sol").read_text()).group(1))
     m = dict(
         tests=dict(python=py, noir=noir, foundry=forge_counts()),
-        circuit=dict(acir_opcodes=acir, gates=size, proof_bytes=len(proof), public_inputs=47,
+        circuit=dict(acir_opcodes=acir, gates=size, proof_bytes=len(proof),
+                     public_inputs=int(re.search(r"NUM_PUBLIC_INPUTS = (\d+)", (CONTRACTS / "src" / "ZKBatchVerifier.sol").read_text()).group(1)),
                      max_overrides=4, gate_scaling=gate_scaling(), warm_prove_ms=warm_prove_ms()),
         gas=forge_logs(),
         runtime_bytes=sizes(),

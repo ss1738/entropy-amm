@@ -14,6 +14,22 @@ holds an unaudited Foundry reference implementation (sections 10-12):
 The only remaining trust assumption for correctness is coordinator privacy: whoever holds the coordinator key can
 leak decrypted overrides, which needs a TEE or threshold-MPC committee (section 12.5).
 
+## v2.0 (branch `v2-threshold-mpc`, in progress)
+
+v2.0 replaces the single coordinator key with a 2-of-3 threshold committee. It uses a joint-Feldman DKG on Grumpkin
+and DLEQ-verified threshold decryption, both checked in the circuit, plus committed per-member noise shares.
+It also adds a flat anti-DoS override bond and a Chainlink VRF v2.5 adapter with a Base Sepolia deployment script.
+Section 13 of `docs/MATH_SPEC.md` has the measurements, including the limit: the batch prover still sees the
+witness, which needs MPC proving or a TEE.
+
+```
+.venv/bin/python -m pytest mpc/tests -s                  # DKG, threshold ECDH, single-member attack tests
+.venv/bin/python zk/gen_fixtures.py                      # v2 threshold fixtures + verifier
+cd contracts && forge test                               # 55 tests
+forge script script/DeployL2.s.sol --rpc-url https://sepolia.base.org   # dry run, no broadcast
+python3 script/l2_costs.py                               # Base L2 USD costs -> results/l2_costs.json
+```
+
 ## Question
 Can a mechanism (VRF fee noise, randomised routing, hidden or delayed or batched quotes, receipt-free overrides)
 stop tabular RL market makers from learning tacit collusion (Calvano et al. 2020) while raising trader welfare?

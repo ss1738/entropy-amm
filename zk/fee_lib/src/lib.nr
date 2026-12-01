@@ -257,3 +257,165 @@ fn test_empty_queue_keeps_quote_and_key() {
     let (a, b) = process_batch(7, pk, 50, [0; MAX_OVERRIDES * CT_LEN], 1, 1, 200);
     assert((a == pk) & (b == 50));
 }
+
+// ====================================================================== v2.0: 2-of-3 threshold committee
+//
+// The committee holds Shamir shares sk_j of the joint coordinator key (joint PK = sum_j lambda_j PK_j for any
+// 2-subset). For each ciphertext, members a < b publish partial decryptions D_j = sk_j * E with a Chaum-Pedersen
+// DLEQ proof (c, s) that log_G PK_j == log_E D_j; the circuit verifies both proofs and combines
+// shared = lambda_a D_a + lambda_b D_b (= joint_sk * E). The batch noise and key-state salt use the members'
+// committed per-batch secrets r_a, r_b, so no single member can predict eta.
+
+pub global N_MEMBERS: u32 = 3;
+pub global SHARE_PROOF_LEN: u32 = 8; // per slot: [Da.x, Da.y, ca, sa, Db.x, Db.y, cb, sb]
+
+/// Subset index -> (member a, member b), 1-based: 0 -> (1,2), 1 -> (1,3), 2 -> (2,3).
+pub fn subset_members(subset: u32) -> (u32, u32) {
+    assert(subset < 3, "subset");
+    if subset == 0 { (1, 2) } else if subset == 1 { (1, 3) } else { (2, 3) }
+}
+
+/// Lagrange coefficients at 0 for each 2-subset, reduced mod the Grumpkin order q, as (lo, hi) 128-bit limbs.
+/// Generated and checked by mpc/grumpkin.py (test_lagrange_constants_match_circuit).
+pub fn lagrange(subset: u32) -> (EmbeddedCurveScalar, EmbeddedCurveScalar) {
+    if subset == 0 {
+        (EmbeddedCurveScalar { lo: 0x2, hi: 0x0 },
+         EmbeddedCurveScalar { lo: 0x97816a916871ca8d3c208c16d87cfd46, hi: 0x30644e72e131a029b85045b68181585d })
+    } else if subset == 1 {
+        (EmbeddedCurveScalar { lo: 0xcbc0b548b438e5469e10460b6c3e7ea5, hi: 0x183227397098d014dc2822db40c0ac2e },
+         EmbeddedCurveScalar { lo: 0xcbc0b548b438e5469e10460b6c3e7ea3, hi: 0x183227397098d014dc2822db40c0ac2e })
+    } else {
+        (EmbeddedCurveScalar { lo: 0x3, hi: 0x0 },
+         EmbeddedCurveScalar { lo: 0x97816a916871ca8d3c208c16d87cfd45, hi: 0x30644e72e131a029b85045b68181585d })
+    }
+}
+
+pub fn pick_share(pk_shares: [Field; 6], member: u32) -> EmbeddedCurvePoint {
+    let i = (member - 1) * 2;
+    point(pk_shares[i], pk_shares[i + 1])
+}
+
+pub fn dleq_challenge(pk: EmbeddedCurvePoint, e: EmbeddedCurvePoint, d: EmbeddedCurvePoint, r1: EmbeddedCurvePoint,
+                      r2: EmbeddedCurvePoint) -> Field {
+    poseidon2([poseidon2([pk.x, pk.y, e.x]), poseidon2([e.y, d.x, d.y]),
+               poseidon2([r1.x, r1.y, poseidon2([r2.x, r2.y])])])
+}
+
+/// Chaum-Pedersen in (c, s) form: R1 = s G + c PK, R2 = s E + c D, accept iff c == H(PK, E, D, R1, R2).
+pub fn verify_dleq(pk: EmbeddedCurvePoint, e: EmbeddedCurvePoint, d: EmbeddedCurvePoint, c: Field, s: Field) -> bool {
+    let sc = EmbeddedCurveScalar::from_field(s);
+    let cc = EmbeddedCurveScalar::from_field(c);
+    let r1 = multi_scalar_mul([EmbeddedCurvePoint::generator(), pk], [sc, cc]);
+    let r2 = multi_scalar_mul([e, d], [sc, cc]);
+    dleq_challenge(pk, e, d, r1, r2) == c
+}
+
+/// Joint key consistency: the subset's Lagrange combination of the published shares equals the joint key.
+pub fn shares_match_joint(pk_shares: [Field; 6], subset: u32, joint: EmbeddedCurvePoint) -> bool {
+    let (a, b) = subset_members(subset);
+    let (la, lb) = lagrange(subset);
+    multi_scalar_mul([pick_share(pk_shares, a), pick_share(pk_shares, b)], [la, lb]) == joint
+}
+
+/// Threshold decryption of one slot. Partial decryptions are prover-supplied but each must carry a valid DLEQ
+/// proof against the member's public share (else the circuit fails: a dishonest PROVER cannot forge them; an
+/// outsider's ciphertext can never cause this, because E is replaced by G when off-curve, exactly as in v1).
+pub fn threshold_decrypt(pk_shares: [Field; 6], subset: u32, ct: [Field; CT_LEN], sp: [Field; SHARE_PROOF_LEN])
+    -> ([Field; MSG_LEN], bool) {
+    let (e, eph_ok) = safe_point(ct[0], ct[1]);
+    let (a, b) = subset_members(subset);
+    let da = point(sp[0], sp[1]);
+    let db = point(sp[4], sp[5]);
+    // Proofs are required only for slots that can take effect (on-curve ephemeral key); invalid or empty slots
+    // are ignored whatever they decrypt to, so no proof (and no committee work) is needed for them.
+    assert((!eph_ok) | verify_dleq(pick_share(pk_shares, a), e, da, sp[2], sp[3]), "partial decryption a");
+    assert((!eph_ok) | verify_dleq(pick_share(pk_shares, b), e, db, sp[6], sp[7]), "partial decryption b");
+    let (la, lb) = lagrange(subset);
+    let shared = multi_scalar_mul([da, db], [la, lb]);
+    let mut m: [Field; MSG_LEN] = [0; MSG_LEN];
+    for j in 0..MSG_LEN {
+        m[j] = ct[2 + j] - keystream(shared, j);
+    }
+    (m, eph_ok)
+}
+
+pub fn noise_commitment(r: Field, member: u32, batch_id: Field) -> Field {
+    poseidon2([r, member as Field, batch_id])
+}
+
+/// Threshold noise: eta index from poseidon2(vrf_word, batch_id, r_a, r_b), unpredictable without both r's.
+pub fn eta_index_threshold(vrf_word: Field, batch_id: Field, r_a: Field, r_b: Field, sigma_max: u32) -> u32 {
+    let h = poseidon2([poseidon2([vrf_word, batch_id, r_a]), r_b]);
+    let low: u64 = h as u64;
+    let width = 2 * (sigma_max as u64) + 1;
+    (low % width) as u32
+}
+
+pub fn next_salt_threshold(r_a: Field, r_b: Field, batch_id: Field) -> Field {
+    poseidon2([r_a, r_b, batch_id])
+}
+
+pub fn process_batch_threshold(
+    pk_shares: [Field; 6],
+    subset: u32,
+    active_in: EmbeddedCurvePoint,
+    public_quote: u32,
+    overrides: [Field; MAX_OVERRIDES * CT_LEN],
+    share_proofs: [Field; MAX_OVERRIDES * SHARE_PROOF_LEN],
+    batch_id: Field,
+    min_fee: u32,
+    max_fee: u32,
+) -> (EmbeddedCurvePoint, u32) {
+    let mut active = active_in;
+    let mut base = public_quote;
+    for i in 0..MAX_OVERRIDES {
+        let mut ct: [Field; CT_LEN] = [0; CT_LEN];
+        for j in 0..CT_LEN {
+            ct[j] = overrides[i * CT_LEN + j];
+        }
+        let mut sp: [Field; SHARE_PROOF_LEN] = [0; SHARE_PROOF_LEN];
+        for j in 0..SHARE_PROOF_LEN {
+            sp[j] = share_proofs[i * SHARE_PROOF_LEN + j];
+        }
+        let (m, eph_ok) = threshold_decrypt(pk_shares, subset, ct, sp);
+        let authentic = eph_ok & verify_sig(active, m);
+        let (a, b) = transition(active, base, m, authentic, batch_id, min_fee, max_fee);
+        active = a;
+        base = b;
+    }
+    (active, base)
+}
+
+#[test]
+fn test_lagrange_reconstructs_joint_key_all_subsets() {
+    // shares of sk = 7 on f(x) = 7 + 5x: sk1 = 12, sk2 = 17, sk3 = 22
+    let shares = [pubkey(12), pubkey(17), pubkey(22)];
+    let flat = [shares[0].x, shares[0].y, shares[1].x, shares[1].y, shares[2].x, shares[2].y];
+    for s in 0..3 {
+        assert(shares_match_joint(flat, s, pubkey(7)));
+    }
+    assert(!shares_match_joint(flat, 0, pubkey(8)));
+}
+
+#[test]
+fn test_threshold_ecdh_equals_joint_ecdh() {
+    let e = pubkey(19);
+    let d1 = multi_scalar_mul([e], [EmbeddedCurveScalar::from_field(12)]);
+    let d3 = multi_scalar_mul([e], [EmbeddedCurveScalar::from_field(22)]);
+    let (la, lb) = lagrange(1);
+    let combined = multi_scalar_mul([d1, d3], [la, lb]);
+    assert(combined == multi_scalar_mul([e], [EmbeddedCurveScalar::from_field(7)]));
+    // a single share is NOT the joint ECDH point
+    assert(d1 != combined);
+}
+
+#[test]
+fn test_eta_threshold_depends_on_both_shares() {
+    let mut differs = 0;
+    for i in 0..20 {
+        let a = eta_index_threshold(77, 1, 5, i as Field, 14);
+        let b = eta_index_threshold(77, 1, 5, (i + 100) as Field, 14);
+        if a != b { differs += 1; }
+    }
+    assert(differs > 10);
+}

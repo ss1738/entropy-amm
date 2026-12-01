@@ -65,17 +65,18 @@ contract EntropyAMMTest is Fixture {
         for (uint256 i; i < 4; ++i) {
             _submitOverride(makeAddr("x"), _dummyCt(i));
         }
+        vm.deal(address(this), 1 ether);
         vm.expectRevert(EntropyAMM.OverridesFull.selector);
-        pool.submitEncryptedOverride(_dummyCt(9));
+        pool.submitEncryptedOverride{value: BOND}(_dummyCt(9));
         vm.roll(block.number + 4); // next batch
         uint256[9] memory bad = _dummyCt(1);
         bad[1] = 5; // ephemeral key off Grumpkin
         vm.expectRevert(EntropyAMM.BadCiphertext.selector);
-        pool.submitEncryptedOverride(bad);
+        pool.submitEncryptedOverride{value: BOND}(bad);
         bad = _dummyCt(1);
         bad[4] = FIELD; // non-canonical field element
         vm.expectRevert(EntropyAMM.BadCiphertext.selector);
-        pool.submitEncryptedOverride(bad);
+        pool.submitEncryptedOverride{value: BOND}(bad);
     }
 
     function test_settleRejectsWrongQueue() public {
@@ -235,6 +236,83 @@ contract EntropyAMMTest is Fixture {
         pool.submitSwap(true, 1e15, 0);
     }
 
+    // ------------------------------------------------------------------ v2: anti-DoS bond and committee quorum
+
+    /// Exhausting the 4-slot queue costs the griefer exactly MAX_OVERRIDES * BOND per batch, all of it accrued
+    /// to the treasury; without the bond the submission reverts; the fee setter is then locked out of that batch.
+    function test_queueStuffingRequiresBond() public {
+        address griefer = makeAddr("griefer");
+        vm.deal(griefer, 1 ether);
+        vm.prank(griefer);
+        vm.expectRevert(EntropyAMM.BadBond.selector);
+        pool.submitEncryptedOverride(_dummyCt(0));
+        vm.prank(griefer);
+        vm.expectRevert(EntropyAMM.BadBond.selector);
+        pool.submitEncryptedOverride{value: BOND - 1}(_dummyCt(0));
+        uint256 before = griefer.balance;
+        for (uint256 i; i < pool.MAX_OVERRIDES(); ++i) {
+            vm.prank(griefer);
+            pool.submitEncryptedOverride{value: BOND}(_dummyCt(i));
+        }
+        uint256 cost = before - griefer.balance;
+        console2.log("griefing cost to exhaust the queue for one batch (wei)", cost);
+        assertEq(cost, pool.MAX_OVERRIDES() * BOND, "exact griefing cost");
+        assertEq(pool.treasuryAccrued(), cost);
+        assertEq(address(pool).balance, cost);
+        vm.deal(feeSetter, 1 ether);
+        vm.prank(feeSetter);
+        vm.expectRevert(EntropyAMM.OverridesFull.selector);
+        pool.submitEncryptedOverride{value: BOND}(_dummyCt(99));
+        // treasury withdrawal
+        vm.expectRevert(EntropyAMM.NotTreasury.selector);
+        pool.withdrawTreasury();
+        vm.prank(treasury);
+        pool.withdrawTreasury();
+        assertEq(treasury.balance, cost);
+        assertEq(pool.treasuryAccrued(), 0);
+    }
+
+    function test_noiseCommitRulesAndCanonicalSubset() public {
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        vm.expectRevert(EntropyAMM.NotCommitteeMember.selector);
+        pool.commitNoiseShare(b, 1, bytes32(uint256(5)));
+        vm.prank(member3);
+        pool.commitNoiseShare(b, 3, bytes32(uint256(33)));
+        vm.expectRevert(EntropyAMM.NoQuorum.selector);
+        pool.subsetOf(b);
+        vm.prank(member1);
+        pool.commitNoiseShare(b, 1, bytes32(uint256(11)));
+        (uint8 subset, bytes32 ca, bytes32 cb) = pool.subsetOf(b);
+        assertEq(subset, 1, "members {1,3}");
+        assertEq(ca, bytes32(uint256(11)));
+        assertEq(cb, bytes32(uint256(33)));
+        vm.prank(member2);
+        vm.expectRevert(EntropyAMM.SubsetFixed.selector); // a third member cannot change the subset
+        pool.commitNoiseShare(b, 2, bytes32(uint256(22)));
+        vm.roll(pool.batchEnd(b));
+        pool.closeBatch(b);
+        vm.prank(member2);
+        vm.expectRevert(EntropyAMM.AlreadyClosed.selector);
+        pool.commitNoiseShare(b, 2, bytes32(uint256(22)));
+    }
+
+    function test_settleRequiresQuorum() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        vm.prank(member1);
+        pool.commitNoiseShare(b, 1, bytes32(uint256(11))); // only one member committed
+        vm.roll(pool.batchEnd(b));
+        pool.closeBatch(b);
+        vrf.fulfill(pool, b, 5);
+        vm.expectRevert(EntropyAMM.NoQuorum.selector);
+        pool.settleBatch(b, 30, bytes32(0), _ov(b), abi.encode(uint16(30), SECRET));
+        vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
+        pool.fallbackSettle(b); // liveness: refund path still works
+        assertEq(pool.claimable0(trader), 1e18);
+    }
+
     // ------------------------------------------------------------------ JIT-LP fix (MATH_SPEC section 11.4)
 
     /// An LP that adds liquidity after the batch closed (right before settleBatch) earns 0 of the batch's fees; the
@@ -391,8 +469,9 @@ contract EntropyAMMTest is Fixture {
         pool.submitSwap(true, 1e18, 0);
         console2.log("submitSwap gas (warm batch)", g - gasleft());
         uint256[9] memory ct = _dummyCt(7);
+        vm.deal(trader, 1 ether);
         g = gasleft();
-        pool.submitEncryptedOverride(ct);
+        pool.submitEncryptedOverride{value: BOND}(ct);
         console2.log("submitEncryptedOverride gas (9-field ciphertext, first slot)", g - gasleft());
         vm.stopPrank();
     }

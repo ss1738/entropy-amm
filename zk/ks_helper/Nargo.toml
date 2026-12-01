@@ -1,0 +1,7 @@
+[package]
+name = "ks_helper"
+type = "bin"
+authors = [""]
+
+[dependencies]
+fee_lib = { path = "../fee_lib" }

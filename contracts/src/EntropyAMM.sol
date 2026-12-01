@@ -42,8 +42,20 @@ contract EntropyAMM is IVRFConsumer {
     IBatchVerifier public immutable verifier;
     address public immutable feeSetter;
     bytes32 public immutable secretCommitment; // reference-verifier pools only: keccak256(coordinator secret)
-    uint256 public immutable coordPkX; // coordinator Grumpkin public key (encryption target, bound in the proof)
+    uint256 public immutable coordPkX; // joint committee Grumpkin key (encryption target, bound in the proof)
     uint256 public immutable coordPkY;
+    uint256 public constant COMMITTEE_SIZE = 3; // 2-of-3 threshold committee (MATH_SPEC section 13)
+    uint256 internal immutable pkShare0; // committee public key shares PK_1..PK_3 (x, y)
+    uint256 internal immutable pkShare1;
+    uint256 internal immutable pkShare2;
+    uint256 internal immutable pkShare3;
+    uint256 internal immutable pkShare4;
+    uint256 internal immutable pkShare5;
+    address internal immutable member1;
+    address internal immutable member2;
+    address internal immutable member3;
+    uint256 public immutable overrideBond; // flat, non-refundable fee per override submission (anti-DoS)
+    address public immutable treasury;
     uint16 public immutable minFeeBps;
     uint16 public immutable maxFeeBps;
     uint16 public immutable sigmaMaxBps;
@@ -58,6 +70,7 @@ contract EntropyAMM is IVRFConsumer {
     ///         by the fee setter (salt 0), then replaced at every verified settlement by a re-salted commitment, so
     ///         observers cannot tell whether a key rotation happened (MACI-style receipt-freeness across batches).
     bytes32 public keyState;
+    uint256 public treasuryAccrued; // override bonds awaiting treasury withdrawal (ETH)
     uint256 public totalClaimable0; // settled outputs and refunds awaiting claim
     uint256 public totalClaimable1;
     mapping(address => uint256) public claimable0;
@@ -79,6 +92,8 @@ contract EntropyAMM is IVRFConsumer {
         bool done;
         uint16 effectiveFeeBps;
         uint16 publicQuoteBps; // 0 = none posted (the default fee applies)
+        uint8 firstCommitter; // committee members (1-based) whose noise shares fix the subset, in arrival order
+        uint8 secondCommitter;
         uint256 randomWord;
     }
 
@@ -86,6 +101,8 @@ contract EntropyAMM is IVRFConsumer {
     mapping(uint256 => mapping(uint256 => Swap)) public swaps;
     /// @dev keccak256 of each submitted ciphertext, in submission order; settlement must present the preimages.
     mapping(uint256 => bytes32[MAX_OVERRIDES]) internal _overrideHashes;
+    /// @dev Per-batch noise-share commitments poseidon2(r_j, j, batchId), indexed by member - 1.
+    mapping(uint256 => bytes32[3]) internal _noiseCommits;
     uint256 public currentBatch; // id of the newest batch (0 = none yet)
     uint256 public nextToSettle = 1; // batches settle strictly in order
 
@@ -110,6 +127,8 @@ contract EntropyAMM is IVRFConsumer {
     event QuoteSubmitted(uint256 indexed batchId, uint16 feeBps);
     event OverrideSubmitted(uint256 indexed batchId, uint256 index, uint256[CT_LEN] ciphertext);
     event FeeSetterKeyRegistered(uint256 pkX, uint256 pkY, bytes32 keyState);
+    event NoiseShareCommitted(uint256 indexed batchId, uint256 member, bytes32 commitment);
+    event TreasuryWithdrawn(address to, uint256 amount);
     event BatchClosed(uint256 indexed batchId, bool vrfRequested);
     event RandomnessFulfilled(uint256 indexed batchId, uint256 randomWord);
     event BatchSettled(uint256 indexed batchId, uint16 effectiveFeeBps, uint256 executed, uint256 refunded);
@@ -140,6 +159,11 @@ contract EntropyAMM is IVRFConsumer {
     error BadCiphertext();
     error OverridesMismatch();
     error AlreadyRegistered();
+    error NotCommitteeMember();
+    error BadBond();
+    error NoQuorum();
+    error SubsetFixed();
+    error NotTreasury();
 
     modifier lock() {
         if (_lock != 1) revert Locked();
@@ -161,6 +185,10 @@ contract EntropyAMM is IVRFConsumer {
         uint16 maxFeeBps;
         uint16 sigmaMaxBps;
         uint16 defaultFeeBps;
+        uint256[6] pkShares;
+        address[3] committee;
+        uint256 overrideBond;
+        address treasury;
     }
 
     constructor(Params memory p) {
@@ -181,6 +209,29 @@ contract EntropyAMM is IVRFConsumer {
         maxFeeBps = p.maxFeeBps;
         sigmaMaxBps = p.sigmaMaxBps;
         defaultFeeBps = p.defaultFeeBps;
+        for (uint256 i; i < 6; i += 2) {
+            if ((p.pkShares[i] | p.pkShares[i + 1]) != 0 && !onCurve(p.pkShares[i], p.pkShares[i + 1])) revert BadParams();
+        }
+        (pkShare0, pkShare1, pkShare2, pkShare3, pkShare4, pkShare5) =
+            (p.pkShares[0], p.pkShares[1], p.pkShares[2], p.pkShares[3], p.pkShares[4], p.pkShares[5]);
+        if (p.committee[0] == address(0) || p.committee[1] == address(0) || p.committee[2] == address(0)) {
+            revert BadParams();
+        }
+        (member1, member2, member3) = (p.committee[0], p.committee[1], p.committee[2]);
+        if (p.treasury == address(0)) revert BadParams();
+        overrideBond = p.overrideBond;
+        treasury = p.treasury;
+    }
+
+    function pkShares() public view returns (uint256[6] memory) {
+        return [pkShare0, pkShare1, pkShare2, pkShare3, pkShare4, pkShare5];
+    }
+
+    function committeeMember(uint256 member) public view returns (address) {
+        if (member == 1) return member1;
+        if (member == 2) return member2;
+        if (member == 3) return member3;
+        revert BadParams();
     }
 
     /// @notice Grumpkin membership: y^2 == x^3 - 17 over the BN254 scalar field, coordinates canonical.
@@ -253,7 +304,9 @@ contract EntropyAMM is IVRFConsumer {
     ///         the circuit applies only messages signed by the fee setter's current key and silently ignores the
     ///         rest. Each field must be canonical and the ephemeral key on Grumpkin, so no submission can make the
     ///         settlement proof unsatisfiable.
-    function submitEncryptedOverride(uint256[CT_LEN] calldata ciphertext) external returns (uint256 batchId) {
+    function submitEncryptedOverride(uint256[CT_LEN] calldata ciphertext) external payable returns (uint256 batchId) {
+        if (msg.value != overrideBond) revert BadBond();
+        treasuryAccrued += msg.value; // flat and non-refundable: refunding valid overrides would reveal them
         batchId = _activeBatch();
         Batch storage bt = batches[batchId];
         uint256 idx = bt.nOverrides;
@@ -265,6 +318,48 @@ contract EntropyAMM is IVRFConsumer {
         _overrideHashes[batchId][idx] = keccak256(abi.encode(ciphertext));
         bt.nOverrides = uint32(idx + 1);
         emit OverrideSubmitted(batchId, idx, ciphertext);
+    }
+
+    /// @notice A committee member commits to its secret per-batch noise share r_j (poseidon2(r_j, j, batchId)). Only
+    ///         allowed until the batch is closed, i.e. before the VRF word can exist. The first two members to
+    ///         commit form the batch's signing subset; it cannot be changed afterwards, so the prover cannot pick
+    ///         among subsets to steer eta.
+    function commitNoiseShare(uint256 batchId, uint256 member, bytes32 commitment) external {
+        if (msg.sender != committeeMember(member)) revert NotCommitteeMember();
+        if (batchId == 0 || batchId > currentBatch) revert BadParams();
+        Batch storage bt = batches[batchId];
+        if (bt.closed) revert AlreadyClosed();
+        if (commitment == bytes32(0) || uint256(commitment) >= FIELD) revert BadParams();
+        if (bt.secondCommitter != 0) revert SubsetFixed();
+        if (_noiseCommits[batchId][member - 1] != bytes32(0)) revert SubsetFixed();
+        _noiseCommits[batchId][member - 1] = commitment;
+        // forge-lint: disable-next-line(unsafe-typecast) -- member is 1..3
+        if (bt.firstCommitter == 0) bt.firstCommitter = uint8(member);
+        // forge-lint: disable-next-line(unsafe-typecast) -- member is 1..3
+        else bt.secondCommitter = uint8(member);
+        emit NoiseShareCommitted(batchId, member, commitment);
+    }
+
+    /// @notice Subset index used by the circuit: (1,2) -> 0, (1,3) -> 1, (2,3) -> 2; and the two commitments in
+    ///         member order.
+    function subsetOf(uint256 batchId) public view returns (uint8 subset, bytes32 commitA, bytes32 commitB) {
+        Batch storage bt = batches[batchId];
+        if (bt.secondCommitter == 0) revert NoQuorum();
+        (uint8 a, uint8 b) = bt.firstCommitter < bt.secondCommitter
+            ? (bt.firstCommitter, bt.secondCommitter)
+            : (bt.secondCommitter, bt.firstCommitter);
+        subset = a == 1 ? (b == 2 ? 0 : 1) : 2;
+        commitA = _noiseCommits[batchId][a - 1];
+        commitB = _noiseCommits[batchId][b - 1];
+    }
+
+    function withdrawTreasury() external lock {
+        if (msg.sender != treasury) revert NotTreasury();
+        uint256 amt = treasuryAccrued;
+        treasuryAccrued = 0;
+        (bool ok,) = treasury.call{value: amt}("");
+        if (!ok) revert TransferFailed();
+        emit TreasuryWithdrawn(treasury, amt);
     }
 
     function overrideHash(uint256 batchId, uint256 index) external view returns (bytes32) {
@@ -316,6 +411,7 @@ contract EntropyAMM is IVRFConsumer {
         Batch storage bt = batches[batchId];
         if (!bt.randomReady || bt.done) revert NotReady();
         if (effectiveFeeBps < minFeeBps || effectiveFeeBps > maxFeeBps) revert FeeOutOfBounds();
+        if (bt.secondCommitter == 0) revert NoQuorum();
         _checkOverrides(batchId, bt.nOverrides, overrides);
         if (!verifier.verifyBatch(_statement(batchId, effectiveFeeBps, keyStateOut, overrides), proof)) {
             revert InvalidProof();
@@ -365,6 +461,8 @@ contract EntropyAMM is IVRFConsumer {
         st.defaultFeeBps = defaultFeeBps;
         st.effectiveFeeBps = effectiveFeeBps;
         st.overrides = overrides;
+        st.pkShares = pkShares();
+        (st.subset, st.noiseCommitA, st.noiseCommitB) = subsetOf(batchId);
     }
 
     /// @notice Liveness: if a batch is unsettled SETTLEMENT_TIMEOUT blocks after it ended (VRF or coordinator

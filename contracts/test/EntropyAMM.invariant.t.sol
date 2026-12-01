@@ -183,6 +183,7 @@ contract Handler is Test {
 
     mapping(uint256 => uint256[36]) internal ovQueue;
     mapping(uint256 => uint256) internal ovCount;
+    uint256 public bondsPaid;
 
     function submitOverride(uint256 seed) external {
         uint256[9] memory ct;
@@ -191,7 +192,10 @@ contract Handler is Test {
         for (uint256 j = 2; j < 9; ++j) {
             ct[j] = uint256(keccak256(abi.encode(seed, j))) % pool.FIELD();
         }
-        try pool.submitEncryptedOverride(ct) returns (uint256 b) {
+        uint256 bond = pool.overrideBond();
+        vm.deal(address(this), address(this).balance + bond);
+        try pool.submitEncryptedOverride{value: bond}(ct) returns (uint256 b) {
+            bondsPaid += bond;
             uint256 n = ovCount[b]++;
             for (uint256 j; j < 9; ++j) {
                 ovQueue[b][n * 9 + j] = ct[j];
@@ -206,10 +210,17 @@ contract Handler is Test {
     function closeAndFulfil(uint256 word) external {
         uint256 b = pool.nextToSettle();
         if (b > pool.currentBatch()) return;
-        (,,, bool closed, bool ready, bool done,,,) = pool.batches(b);
+        (,,, bool closed, bool ready, bool done,,,,,) = pool.batches(b);
         if (done) return;
         if (!closed) {
             if (block.number < pool.batchEnd(b)) return;
+            for (uint256 m = 1; m <= 2; ++m) {
+                // compute everything BEFORE vm.prank: any external call in the argument list would consume it
+                address member = pool.committeeMember(m);
+                bytes32 c = bytes32(uint256(keccak256(abi.encode(m, b))) % pool.FIELD());
+                vm.prank(member);
+                pool.commitNoiseShare(b, m, c);
+            }
             pool.closeBatch(b);
         }
         if (!ready) vrf.fulfill(pool, b, word);
@@ -218,7 +229,7 @@ contract Handler is Test {
     function settle(uint16 base) external {
         uint256 b = pool.nextToSettle();
         if (b > pool.currentBatch()) return;
-        (,,,, bool ready, bool done,,, uint256 word) = pool.batches(b);
+        (,,,, bool ready, bool done,,,,, uint256 word) = pool.batches(b);
         if (!ready || done) return;
         base = uint16(bound(base, pool.minFeeBps(), pool.maxFeeBps()));
         uint16 eff = PerturbationLib.perturbedFee(
@@ -235,7 +246,7 @@ contract Handler is Test {
     function fallbackSettle() external {
         uint256 b = pool.nextToSettle();
         if (b > pool.currentBatch()) return;
-        (,,,,, bool done,,,) = pool.batches(b);
+        (,,,,, bool done,,,,,) = pool.batches(b);
         if (done) return;
         vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
         pool.fallbackSettle(b);
@@ -267,6 +278,12 @@ contract EntropyAMMInvariantTest is StdInvariant, Fixture {
         assertGe(
             t1.balanceOf(address(pool)), pool.reserve1() + pool.escrow1() + pool.totalClaimable1() + pool.pending1()
         );
+    }
+
+    /// Override bonds: every wei paid sits in the pool as treasuryAccrued until withdrawn (no other ETH flows).
+    function invariant_bondAccounting() public view {
+        assertEq(address(pool).balance, pool.treasuryAccrued());
+        assertEq(pool.treasuryAccrued(), handler.bondsPaid());
     }
 
     /// Pending (not yet fee-eligible) liquidity equals independently tracked queued deposits.

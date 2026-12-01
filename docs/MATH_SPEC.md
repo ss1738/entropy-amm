@@ -984,3 +984,202 @@ Not trust assumptions, but still open:
    use. Nonce reuse by the fee setter leaks its key, as in any Schnorr scheme.
 6. **Live VRF** not integrated; **coordinator key rotation** not supported; **unaudited**, and pinned to
    nargo 1.0.0 / bb 6.0.0.
+
+## 13. v2.0: Threshold-MPC Coordinator, Anti-DoS and L2 Economics
+
+Branch `v2-threshold-mpc`. `main` and `v1.0.0` are unchanged. Commands:
+- `.venv/bin/python -m pytest mpc/tests -s` (8 tests)
+- `cd zk && nargo test --workspace` (15)
+- `.venv/bin/python zk/gen_fixtures.py`
+- `cd contracts && forge test` (55)
+- `python3 contracts/script/l2_costs.py`
+- `forge script script/DeployL2.s.sol --rpc-url https://sepolia.base.org` (dry run)
+
+### 13.1 What v2 achieves, and what it does not
+
+**Achieved.**
+- No standing single key. The coordinator key is Shamir-shared 2-of-3 (joint-Feldman DKG), and no party ever
+  holds `coord_sk`.
+- Overrides are decrypted only by combining two members' DLEQ-proven partial decryptions, verified in-circuit.
+- The noise and the key-state salt come from two members' per-batch secrets, each committed on-chain before the
+  batch closes.
+- Compromising one member's long-term key share and noise secret (sk₁, r₁) reveals nothing [MEASURED, 13.4].
+
+**Not achieved: the prover still sees the plaintext.** A SNARK prover must hold the full witness, which here
+includes the decrypted overrides, the base fee, and r_a and r_b. Whichever party generates a batch's proof
+therefore learns that batch's fee setter messages and η. v2 replaces "one key holder sees every batch forever"
+with "the prover of a batch sees that batch". Removing the prover's view needs collaborative proving (an MPC
+co-SNARK, where the committee computes the UltraHonk proof jointly without anyone holding the witness) or a TEE
+prover. Neither is built. Until one is, the coordinator-privacy assumption of 12.5 is reduced in scope, not
+eliminated.
+
+### 13.2 Protocol (`mpc/`)
+
+- **DKG.** Each member deals a degree-1 polynomial and publishes Feldman commitments. Each recipient checks its
+  share against the commitments, so a cheating dealer is detected (`test_feldman_detects_cheating_dealer`).
+  - Result: sk_j = Σ_i f_i(j), PK_j = sk_j·G, joint PK = Σ_i A_i0.
+  - Shares are re-drawn in the negligible case sk_j ≥ r, because circuit scalars travel as field elements.
+  - Test randomness is derived from labels; a deployment needs a CSPRNG per member.
+- **Threshold ECDH.** For an ephemeral key E, member j publishes D_j = sk_j·E with a Chaum-Pedersen proof (c, s),
+  s = k − c·sk_j mod |Grumpkin|, with a Poseidon2 challenge computed by the circuit's own code
+  (`dleq_helper`). The Lagrange combination λ_a D_a + λ_b D_b equals joint_sk·E. The coefficients for the three
+  subsets are fixed constants (mod-q limbs), checked against Python (`test_lagrange_constants_match_circuit`).
+- **Noise shares.** Each member j commits to its per-batch secret as `commitNoiseShare(batchId, j,
+  poseidon2(r_j, j, batchId))`.
+  - Commitments are accepted only from the registered member address and only until the batch is closed, which is
+    before the VRF word can exist.
+  - **Canonical subset:** the first two members to commit fix the subset, and a third commitment reverts
+    (`SubsetFixed`). Otherwise a prover with three commitments could choose among three values of η.
+  - Without two commitments there is no quorum: `settleBatch` reverts and the timeout refund applies.
+- **Combined values.** η = idx − σ with idx = low64(poseidon2(poseidon2(vrf, batch, r_a), r_b)) mod (2σ+1). The
+  key-state salt is poseidon2(r_a, r_b, batch).
+
+### 13.3 Circuit (`zk/batch_fee`, v2)
+
+The statement is in the header of `main.nr`. The circuit additionally checks that:
+1. the subset's Lagrange combination of the public key shares equals the public joint key;
+2. both noise commitments open correctly;
+3. every slot with an on-curve ephemeral key carries two valid DLEQ proofs.
+
+Invalid or empty slots need no proof: they are ignored whatever they decrypt to, and an outsider still cannot
+make the proof unsatisfiable. The v1 override state machine is unchanged.
+
+[MEASURED]
+
+| metric | v1.0.0 | v2 | source |
+|---|---|---|---|
+| UltraHonk gates / ACIR opcodes | 15,155 / 474 | **40,965 / 728** | `bb gates` |
+| public inputs (verifier adds 8 pairing limbs) | 47 | **56** | `HonkVerifier.sol` (64) |
+| proof size | 8,000 B | **8,768 B** | fixtures |
+| warm proving, 5 runs | 77–87 ms | **140–149 ms** (median 142) | `bb prove -k` |
+| `HonkVerifier` runtime | 18,388 B | **18,388 B** (< 24,576) | `forge build --sizes` |
+| `EntropyAMM` runtime | 14,475 B | 17,640 B | `forge build --sizes` |
+| `verifyBatch` gas | 2,424,386 | **2,563,958** (+5.8%) | `test_gas_verifyBatch` |
+| `settleBatch`, real proof, 1 / 8 / 32 / 64 distinct traders | 2.49M / 2.69M / 3.30M / 4.11M | **2,635,021 / 2,830,990 / 3,441,746 / 4,255,321** | `test_gas_settleBySize_realProof` |
+| `submitEncryptedOverride` (with bond) | 30,635 | 59,474 | `test_gas_submitEncryptedOverride` |
+
+Gate scaling [MEASURED, recompiled, restored to 4]: 13,855 / 22,892 / 40,965 / 77,111 gates at 1 / 2 / 4 / 8
+slots. That is about **9,040 gates per slot** (two DLEQ proofs, a Lagrange MSM and the signature check) plus
+about 4,820 fixed, against about 2,820 per slot in v1. Eight slots would cross 2^16 gates.
+
+### 13.4 Security tests [MEASURED, `mpc/tests/test_mpc.py`, `zk/gen_fixtures.py`]
+
+- **One member cannot decrypt.** Member 1, holding only sk₁, tried three strategies on 12 ciphertexts encrypted to
+  the joint key: sk₁·E, and λ·sk₁·E for both subsets containing member 1. **0/36** decryptions succeeded. The
+  two-member combination decrypted **12/12** (control).
+- **One member cannot recover the base fee.** Member 1 knows r₁, the VRF word, the batch ID and the effective fee;
+  r₂ is secret. Over 2,048 trials with interior base fees (no clipping), its best guess recovered the base fee
+  **3.08%** of the time, against a chance rate of 1/29 = 3.45%. The difference is within 4 standard errors
+  (0.016). Knowing both shares recovers 100% (control).
+- **Dishonest provers cannot produce a witness** (asserted by `gen_fixtures.py`). Each of the following is
+  unsatisfiable:
+  1. settling at the public quote while ignoring a valid override;
+  2. a prover holding only member 1's noise secret guessing r₂;
+  3. a prover replacing member 2's partial decryption with member 1's;
+  4. pretending the pre-rotation key is still active in batch 2.
+- **On-chain (Foundry, real proofs).** These are each rejected:
+  - a different signing subset;
+  - a substituted noise commitment;
+  - a substituted key share;
+  - every v1 tamper (quote, ciphertext, emptied slot, key states, VRF word, batch, σ, proof bytes).
+
+  Batch 2 is settled by subset {2,3} with member 1 offline. The honest proof verifies for exactly 1 of the 200
+  possible effective fees.
+
+### 13.5 Anti-DoS bond: exact cost and trade-off
+
+`submitEncryptedOverride` is `payable` and requires `msg.value == overrideBond`. The bond is non-refundable and
+accrues to a treasury, withdrawable only by the treasury.
+
+**Why a flat, non-refundable fee.** A refund conditioned on validity would publicly mark which ciphertexts were
+genuine overrides. That is exactly what receipt-freeness must hide. So genuine overrides, cover traffic and
+attacks all pay the same fee, and observers learn nothing.
+
+[MEASURED, `test_queueStuffingRequiresBond`]
+- Exhausting the 4-slot queue costs the griefer exactly 4 × bond per batch; all of it reaches the treasury, after
+  which the fee setter's own override reverts with `OverridesFull`.
+- Submitting without the bond, or with 1 wei less, reverts.
+- `invariant_bondAccounting` holds over 16,384 calls with 0 reverts: pool ETH balance == `treasuryAccrued` ==
+  bonds paid.
+
+Economics [INFERRED]:
+- An attacker must pay 4·bond in **every** batch it wants to force to the public quote.
+- On Base, with 2-second blocks and 4-block batches, that is about 450 batches per hour. Forcing every batch costs
+  about 1,800·bond per hour: 1.8 ETH per hour at the test bond of 0.001 ETH, or 0.18 ETH per hour at the
+  deployment script's 0.0001 ETH.
+- The defender's cost is 1 bond per genuine override, and cover traffic costs its senders the same.
+- The bond prices the attack but does not prevent it. A sufficiently funded attacker still forces settlement at
+  the public quote. That outcome is safe (it is the fee setter's announced price) but removes the override
+  option.
+- Larger capacity costs about 9k gates per slot. Recursive or aggregated proofs over an unbounded queue (MACI
+  style) would remove the cap. Neither is built.
+
+### 13.6 Chainlink VRF v2.5 adapter and Base Sepolia deployment
+
+`src/adapters/ChainlinkVRFAdapter.sol` implements `IVRFProvider`. Its types (`RandomWordsRequest`,
+`ExtraArgsV1`, the `"VRF ExtraArgsV1"` tag) and its callback (`rawFulfillRandomWords` with the coordinator sender
+check) were copied from `smartcontractkit/chainlink-evm` and checked 2026-12-01.
+- The adapter binds once to its consumer pool, maps request IDs to batches, rejects unknown and replayed requests,
+  and never reverts the coordinator's callback. A late fulfilment after a timeout refund is recorded, not
+  propagated.
+- Tests: 8, against a mock coordinator. Callback gas is **28,711** [MEASURED], within the configured 100,000 (the
+  docs' maximum is 2.5M).
+
+Base Sepolia parameters, from `smartcontractkit/documentation` `src/content/vrf/v2-5/supported-networks.mdx`
+[MEASURED]:
+- coordinator `0x5C210eF41CD1a72de73bF76eC39637bB0d3d7BEE` (24,129 bytes of code on chain 84532, read via RPC);
+- 30-gwei key hash `0x9e1344a1…bf71`;
+- minimum confirmations 0, maximum callback gas 2.5M;
+- premium 60% (native) / 50% (LINK).
+
+`script/DeployL2.s.sol` dry run against `https://sepolia.base.org`, without broadcasting [MEASURED]: **17,458,228
+gas** in total, estimated 0.000192 ETH at 0.011 gwei. It deploys the verifier, adapter, test tokens and pool, then
+binds the adapter. Afterwards, the subscription owner must call `addConsumer(subId, adapter)`.
+
+### 13.7 L2 cost per batch and per swap [MEASURED inputs, `results/l2_costs.json`]
+
+Inputs, read when the script ran:
+- L2 gas from the Foundry benchmarks;
+- the L1 data fee from Base mainnet's GasPriceOracle (`getL1Fee`) on the real calldata of each transaction, plus a
+  110-byte envelope allowance;
+- the Base gas price (0.006 gwei);
+- ETH/USD from Chainlink's feed on Base mainnet: **$1,696.37** (`description()` checked to read "ETH / USD").
+
+The L1 data fee is negligible: about $0.00006 for the 10,084-byte settlement calldata.
+
+| L2 gas price | batch, 1 swap | batch, 8 | batch, 32 | batch, 64 | per swap all-in, 1 / 64 | override |
+|---|---|---|---|---|---|---|
+| 0.006 gwei (measured) | $0.032 | $0.034 | $0.040 | $0.049 | $0.033 / $0.0019 | $0.0006 |
+| 0.01 gwei | $0.053 | $0.057 | $0.067 | $0.081 | $0.055 / $0.0031 | $0.0010 |
+| 0.1 gwei | $0.53 | $0.57 | $0.67 | $0.81 | $0.55 / $0.031 | $0.010 |
+
+A batch costs settlement + `closeBatch` + 2 noise commitments + VRF. The VRF line is a **proxy**: callback gas
+plus the Base Sepolia documented native overhead (128,500), with a 60% premium. Mainnet VRF pricing was not
+measured. "Per swap" adds the swap's own submit and claim costs to its share of the batch.
+
+These figures are INFERRED in their combination, and they move with ETH, the gas price and blob fees.
+`closeBatch` was measured against a mock coordinator (197,657 gas); the real `requestRandomWords` cost was not
+measured.
+
+### 13.8 Remaining gaps
+
+1. **The prover sees the witness** (13.1). This needs a co-SNARK (MPC proving) or a TEE prover.
+2. **Committee liveness.** Two members must commit noise before close and supply partial decryptions. Otherwise
+   the batch times out to refunds. A member can withhold, which delays the batch but cannot bias it.
+3. **Resharing and member rotation** are not implemented. Key shares are static for the pool's life.
+4. **The DKG runs off-chain** with test randomness and no complaint or dispute round. A cheating dealer is
+   detected, but the protocol only aborts.
+5. **The queue DoS is priced, not prevented** (13.5).
+6. **Override senders remain visible** on-chain; relayers are needed.
+7. **Mainnet VRF costs and the real coordinator's request gas** were not measured.
+8. **Unaudited.** Pinned to nargo 1.0.0 / bb 6.0.0. The paper (`paper/`) describes v1.0.0 and is not updated on
+   this branch.
+
+### 13.9 Tests [MEASURED]
+
+- Python simulation: 26.
+- mpc: 8.
+- Noir: 15.
+- Foundry: 55, made up of 24 unit, 6 fuzz × 1,000, 7 invariant × 16,384 calls with 0 reverts, 10 ZK with real
+  threshold proofs, and 8 VRF adapter tests.
+- **104 in total, all passing.**

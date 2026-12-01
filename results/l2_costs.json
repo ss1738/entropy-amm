@@ -1,0 +1,98 @@
+{
+ "gas": {
+  "settle": {
+   "1": 2635021,
+   "8": 2830990,
+   "32": 3441746,
+   "64": 4255321
+  },
+  "submit_swap": 58548,
+  "submit_override": 59474,
+  "commit_noise": 26192,
+  "close_batch": 197657,
+  "claim": 52316,
+  "vrf_callback": 28711
+ },
+ "calldata_bytes": {
+  "settle": 10084,
+  "submit_swap": 100,
+  "submit_override": 292,
+  "commit_noise": 100,
+  "close_batch": 36,
+  "claim": 4
+ },
+ "l1_fee_wei": {
+  "settle": 34198052097,
+  "submit_swap": 414203990,
+  "submit_override": 1140238971,
+  "commit_noise": 395732516,
+  "close_batch": 395732516,
+  "claim": 395732516
+ },
+ "eth_usd": 1696.36784752,
+ "base_gas_price_gwei_measured": 0.006,
+ "vrf_gas_proxy": 251537.6,
+ "envelope_bytes": 110,
+ "scenarios": {
+  "measured": {
+   "gwei": 0.006,
+   "1": {
+    "batch_usd": 0.0319849866716788,
+    "per_swap_usd": 0.033114757372210854
+   },
+   "8": {
+    "batch_usd": 0.03397959973594269,
+    "per_swap_usd": 0.005377220667524891
+   },
+   "32": {
+    "batch_usd": 0.040196000782422234,
+    "per_swap_usd": 0.0023858957249827495
+   },
+   "64": {
+    "batch_usd": 0.04847673561169873,
+    "per_swap_usd": 0.0018872196944648475
+   },
+   "override_usd": 0.0006072729529093205
+  },
+  "0.01 gwei": {
+   "gwei": 0.01,
+   "1": {
+    "batch_usd": 0.053268293519615185,
+    "per_swap_usd": 0.055150328720337066
+   },
+   "8": {
+    "batch_usd": 0.05659264862672164,
+    "per_swap_usd": 0.00895611627906209
+   },
+   "32": {
+    "batch_usd": 0.06695331703752089,
+    "per_swap_usd": 0.003974326358144412
+   },
+   "64": {
+    "batch_usd": 0.08075454175298173,
+    "per_swap_usd": 0.003143824915612223
+   },
+   "override_usd": 0.0010108320783629385
+  },
+  "0.1 gwei": {
+   "gwei": 0.1,
+   "1": {
+    "batch_usd": 0.5321426975981836,
+    "per_swap_usd": 0.5509506840531766
+   },
+   "8": {
+    "batch_usd": 0.5653862486692484,
+    "per_swap_usd": 0.08948126753864909
+   },
+   "32": {
+    "batch_usd": 0.6689929327772407,
+    "per_swap_usd": 0.03971401560428181
+   },
+   "64": {
+    "batch_usd": 0.807005179931849,
+    "per_swap_usd": 0.031417442391428185
+   },
+   "override_usd": 0.010090912401069343
+  }
+ }
+}
