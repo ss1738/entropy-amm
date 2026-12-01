@@ -2,15 +2,17 @@
 
 Research result, not a product. Final status (section 9.5): hidden quotes + batching + VRF noise + receipt-free
 overrides keep converged RL market makers near competitive fees (Phi <= 0.20) in both test environments, and raise
-net retail surplus. The GO gate is met only with converged learners, and it depends on an unmodelled trust
-assumption (an honest MACI coordinator or TEE/MPC committee). The owner unlocked `contracts/` after that control.
-`contracts/` now holds an unaudited Foundry reference implementation (section 10). Its perturbation is
-secret-seeded, because a public-VRF-only perturbation leaks the base fee (section 10.2). Settlement is verified by
-a real UltraHonk proof from a Noir circuit (`zk/`, section 11), and liquidity added while a batch is unsettled
-earns no fees from that batch (JIT-LP fix, section 11.4). The coordinator remains trusted for override selection
-(section 11.6).
-Full derivations, pre-registered protocols, every table with 95% bootstrap CIs, and the disclosed post-hoc
-changes are in `docs/MATH_SPEC.md` (sections 1-9). Each number there names the command that produced it.
+net retail surplus. The GO gate is met only with converged learners. The owner then unlocked `contracts/`, which now
+holds an unaudited Foundry reference implementation (sections 10-12):
+
+- The perturbation is secret-seeded, because a public-VRF-only perturbation leaks the base fee (section 10.2).
+- Liquidity added while a batch is unsettled earns no fees from that batch (JIT-LP fix, section 11.4).
+- Settlement is verified by a real UltraHonk proof of a Noir circuit that decrypts the on-chain encrypted override
+  queue, checks Schnorr signatures under the fee setter's current key (MACI-style key rotation, chained across
+  batches), and applies the VRF perturbation (section 12). The coordinator cannot choose the fee.
+
+The only remaining trust assumption for correctness is coordinator privacy: whoever holds the coordinator key can
+leak decrypted overrides, which needs a TEE or threshold-MPC committee (section 12.5).
 
 ## Question
 Can a mechanism (VRF fee noise, randomised routing, hidden or delayed or batched quotes, receipt-free overrides)
@@ -39,12 +41,19 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python numpy sc
 ```
 
 ## ZK circuit (`zk/`, Noir 1.0.0 + Barretenberg 6.0.0 UltraHonk)
+
+Packages:
+- `fee_lib`: Poseidon2, Grumpkin ECDH, Schnorr, the override state machine, perturbation;
+- `batch_fee`: the proving circuit, 15,155 gates;
+- `key_helper`, `msg_helper`, `fee_helper`: fixture helpers.
+
 ```
 curl -L https://raw.githubusercontent.com/noir-lang/noirup/refs/heads/main/install | bash && noirup   # nargo 1.0.0
 curl -L https://raw.githubusercontent.com/AztecProtocol/aztec-packages/master/barretenberg/bbup/install | bash && bbup  # bb 6.0.0
 cd zk
-nargo test --workspace       # 8 circuit tests
-./gen_fixtures.sh            # proves valid + wrong-secret fixtures, verifies natively, regenerates HonkVerifier.sol
+nargo test --workspace       # 12 circuit tests
+./gen_fixtures.py            # 4 scenarios: builds encrypted, signed overrides, asserts dishonest claims are
+                             # unsatisfiable, proves and verifies natively, regenerates HonkVerifier.sol
 bb gates -b target/batch_fee.json
 ```
 
@@ -52,7 +61,7 @@ bb gates -b target/batch_fee.json
 ```
 cd contracts
 forge build
-forge test                 # 39 tests: 18 unit, 6 fuzz (1,000 runs), 6 invariant (256 x 64), 9 ZK (real proofs)
+forge test                 # 43 tests: 21 unit, 6 fuzz (1,000 runs), 6 invariant (256 x 64), 10 ZK (real proofs)
 forge test --gas-report
 forge test --match-test "test_gas" -vv   # per-action and per-batch gas, mock and real verifier
 ```

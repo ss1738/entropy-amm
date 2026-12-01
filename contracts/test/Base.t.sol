@@ -34,11 +34,57 @@ abstract contract Fixture is Test {
         vrf = new MockVRF();
         verifier = new ReferenceBatchVerifier();
         pool = new EntropyAMM(
-            IERC20(address(t0)), IERC20(address(t1)), IVRFProvider(address(vrf)), IBatchVerifier(address(verifier)),
-            feeSetter, keccak256(abi.encode(SECRET)), MIN_FEE, MAX_FEE, SIGMA, DEFAULT_FEE
+            EntropyAMM.Params({
+                token0: IERC20(address(t0)),
+                token1: IERC20(address(t1)),
+                vrf: IVRFProvider(address(vrf)),
+                verifier: IBatchVerifier(address(verifier)),
+                feeSetter: feeSetter,
+                secretCommitment: keccak256(abi.encode(SECRET)),
+                coordPkX: 0,
+                coordPkY: 0,
+                minFeeBps: MIN_FEE,
+                maxFeeBps: MAX_FEE,
+                sigmaMaxBps: SIGMA,
+                defaultFeeBps: DEFAULT_FEE
+            })
         );
         _fund(lp, 1e30);
         _fund(trader, 1e30);
+        for (uint256 i; i < 32; ++i) {
+            // setUp() is re-run inside loops (gas benchmarks): batch ids restart at 1 with each fresh pool
+            delete ovQueue[i];
+            delete ovCount[i];
+        }
+    }
+
+    // ------------------------------------------------------------------ override queue bookkeeping (mock-verifier tests)
+
+    uint256 constant FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
+    uint256 constant G_Y = 17631683881184975370165255887551781615748388533673675138860; // Grumpkin generator y (x = 1)
+    mapping(uint256 => uint256[36]) internal ovQueue;
+    mapping(uint256 => uint256) internal ovCount;
+
+    /// @dev Structurally valid ciphertext (on-curve ephemeral key, canonical fields) with an arbitrary payload.
+    function _dummyCt(uint256 seed) internal pure returns (uint256[9] memory ct) {
+        ct[0] = 1;
+        ct[1] = G_Y;
+        for (uint256 j = 2; j < 9; ++j) {
+            ct[j] = uint256(keccak256(abi.encode(seed, j))) % FIELD;
+        }
+    }
+
+    function _submitOverride(address who, uint256[9] memory ct) internal returns (uint256 b) {
+        vm.prank(who);
+        b = pool.submitEncryptedOverride(ct);
+        uint256 n = ovCount[b]++;
+        for (uint256 j; j < 9; ++j) {
+            ovQueue[b][n * 9 + j] = ct[j];
+        }
+    }
+
+    function _ov(uint256 b) internal view returns (uint256[36] memory) {
+        return ovQueue[b];
     }
 
     function _fund(address who, uint256 amt) internal {
@@ -62,7 +108,7 @@ abstract contract Fixture is Test {
 
     /// @dev Off-chain coordinator: effective fee from the base fee, the VRF word and the secret.
     function _coordinatorFee(uint256 batchId, uint16 base) internal view returns (uint16) {
-        (,,,,,,, uint256 word,,) = pool.batches(batchId);
+        (,,,,,,,, uint256 word) = pool.batches(batchId);
         return PerturbationLib.perturbedFee(base, PerturbationLib.seed(word, SECRET), SIGMA, MIN_FEE, MAX_FEE);
     }
 
@@ -74,6 +120,6 @@ abstract contract Fixture is Test {
 
     function _settle(uint256 batchId, uint16 base) internal returns (uint16 eff) {
         eff = _coordinatorFee(batchId, base);
-        pool.settleBatch(batchId, eff, abi.encode(base, SECRET));
+        pool.settleBatch(batchId, eff, bytes32(0), _ov(batchId), abi.encode(base, SECRET));
     }
 }

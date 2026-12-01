@@ -840,3 +840,147 @@ Gas: `addLiquidity` median 150,723, `activateDeposit` median 76,252 (gas report)
 7. **LP exit timing.** Incumbents can still *remove* liquidity before settlement. That makes the pool thinner;
    traders are protected by `minAmountOut`, and the leaver forfeits the batch fee. Not modelled.
 8. **No audit and no formal verification.**
+
+## 12. Trustless Coordinator Correctness (MACI-style overrides in Noir)
+
+Closes 11.6 item 1: the coordinator can no longer choose the base fee. It must decrypt and apply the exact on-chain
+ciphertext queue, and the proof enforces the result.
+
+### 12.1 Statement (`zk/batch_fee`, library `zk/fee_lib`)
+
+Private: `coord_sk`; the fee setter's active key at batch start `pk_in` and its commitment salt `salt_in`.
+
+Public, 47 inputs in this order: `coord_pk_x`, `coord_pk_y`, `key_state_in`, `key_state_out`, `public_quote`,
+`overrides[4×9]`, `vrf_word`, `batch_id`, `effective_fee`, `min_fee`, `max_fee`, `sigma_max`.
+
+1. `coord_sk·G == coord_pk` (fixed-base Grumpkin multiplication).
+2. `key_state_in == poseidon2(pk_in.x, pk_in.y, salt_in)`.
+3. Start from `active = pk_in`, `base = public_quote`. For each of the 4 slots, in on-chain order:
+   - ECDH `shared = coord_sk·eph`;
+   - decrypt 7 fields with the Poseidon2 keystream `poseidon2(shared.x, shared.y, j)`, giving
+     `(type, fee, npk_x, npk_y, msg_batch, e, s)`;
+   - Schnorr check (Poseidon2 challenge, (e, s) form): `R' = s·G + e·active`,
+     `poseidon2(R'.x, R'.y, digest) == e`.
+
+   The message takes effect only if all of the following hold. Otherwise it is **silently ignored** and the
+   circuit never fails:
+   - the ephemeral key is on the curve;
+   - the signature verifies under the *current* `active` key;
+   - `msg_batch == batch_id`;
+   - for `FEE_OVERRIDE`, the fee fits 16 bits and lies in [min, max];
+   - for `KEY_ROTATE`, the new key is on the curve.
+
+   `KEY_ROTATE` replaces `active`; `FEE_OVERRIDE` replaces `base`. The last valid message wins.
+4. `key_state_out == poseidon2(active.x, active.y, poseidon2(coord_sk, batch_id))`.
+5. `effective_fee == clamp(base + η, min, max)`, with η derived exactly as in Phase 4, keyed by `coord_sk`.
+
+### 12.2 Design decisions (where they differ from the Phase 5 directive)
+
+- **Queue binding: ciphertexts are public inputs, not private with public commitments.**
+  - On-chain, `submitEncryptedOverride` stores `keccak256(ciphertext)` per slot (1 storage slot).
+  - `settleBatch` receives the 36 field elements as calldata, checks them against the stored hashes (unused slots
+    must be zero), and passes them to the verifier as public inputs.
+  - A Poseidon2 commitment would need Poseidon2 in Solidity; a Keccak commitment would need Keccak in the circuit.
+    Raw public inputs avoid both.
+  - Cost: 36 extra public inputs, measured below as +200,686 gas for `verifyBatch` over Phase 4's 7-input
+    circuit, plus ≤ 18,432 calldata gas.
+  - Privacy is unchanged: ciphertexts were already public in calldata and events. Only `coord_sk` decrypts them.
+- **No submission can make the proof unsatisfiable (liveness).**
+  - The contract rejects non-canonical fields and off-curve ephemeral keys.
+  - The circuit independently replaces any off-curve point with the generator and marks the slot invalid.
+  - Empty slots (all zero, off-curve) are ignored. Rotating to an off-curve key is ignored.
+- **The key state chains across batches (beyond the directive).**
+  - The directive's per-batch `initial_fee_setter_pk` would let a coerced old key act again in every new batch.
+  - The fee setter registers `poseidon2(pk, 0)` once (`registerFeeSetterKey`).
+  - Each verified settlement replaces `keyState` with a commitment re-salted by `poseidon2(coord_sk, batch_id)`.
+    Observers cannot tell whether a rotation happened, and a rotation stays in force in later batches.
+  - Fixture `key_rotation_next_batch` checks this: in batch 2 the old key's override is ignored, and a proof that
+    pretends the old key is still active cannot be generated.
+- **The public quote is plaintext** (Phase 4 used a commitment with reveal). Under receipt-free overrides,
+  disclosing the quote is cheap talk anyway, which is what Phase 2.6 measured.
+- **Off-circuit cryptography runs in Noir helper programs** (`key_helper`, `msg_helper`, `fee_helper`), so the
+  fixtures use exactly the circuit's Poseidon2 and Grumpkin. Python (`gen_fixtures.py`) computes only
+  `s = k − e·sk mod |Grumpkin|`, because Noir arithmetic is mod r. Test keys are derived from public labels.
+
+### 12.3 Measurements [MEASURED]
+
+| metric | Phase 4 | Phase 5 (MAX_OVERRIDES = 4) | source |
+|---|---|---|---|
+| ACIR opcodes | 77 | 474 | `bb gates` |
+| UltraHonk gates | 3,094 | **15,155** | `bb gates` |
+| public inputs (+ 8 pairing limbs) | 7 | 47 (55 in the verifier) | `HonkVerifier.sol` |
+| proof size | 7,232 B | **8,000 B** | fixtures |
+| warm proving (precomputed vk, 5 runs) | 38–39 ms | **77–78 ms** | `bb prove -k` |
+| first proving, writing the vk | 2.09 s | 94–98 ms | `gen_fixtures.py` |
+| `HonkVerifier` runtime | 18,262 B | **18,388 B** (< 24,576) | `forge build --sizes` |
+| `EntropyAMM` runtime | 13,757 B | 14,475 B | `forge build --sizes` |
+| `ZKBatchVerifier.verifyBatch` | 2,223,700 | **2,424,386** | `test_gas_verifyBatch` |
+| `settleBatch`, real proof, 4 overrides, 1 / 8 / 32 / 64 distinct traders | 2.27M–3.89M (0 overrides) | **2,493,399 / 2,689,041 / 3,299,227 / 4,112,537** | `test_gas_settleBySize_realProof` |
+| `submitEncryptedOverride` (9 fields, on-curve check) | 29,523 (bytes) | 30,635 | `test_gas_submitEncryptedOverride` |
+| proof calldata | 109,364 | 122,144 (+ ≤ 18,432 for the queue) | byte count |
+
+Gate scaling with queue capacity [MEASURED, recompiled with `MAX_OVERRIDES` = n, then restored to 4]:
+
+| n | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| gates | 6,697 | 9,517 | 15,155 | 26,433 | 48,989 |
+
+That is linear at about **2,820 gates per slot** plus about 3,880 fixed. Each slot costs one variable-base ECDH,
+one 2-point MSM for the signature, and 10 Poseidon2 permutations. Each slot also adds 9 public inputs. Capacity 16
+stays under 2^16 gates [INFERRED: UltraHonk proving should stay well under 1 s; not measured].
+
+### 12.4 Tests [MEASURED]
+
+- **Noir (12):**
+  - transition rules: forged, stale-batch, out-of-range, over-16-bit and unknown-type messages ignored; rotation
+    to an off-curve key ignored;
+  - ECDH encrypt/decrypt round trip, and garbage under the wrong coordinator key;
+  - off-curve and empty ciphertexts flagged rather than failing;
+  - an empty queue must settle at the quote (a claimed base of 15 is unsatisfiable);
+  - wrong coordinator key, wrong `key_state_in` and wrong `key_state_out` rejected;
+  - plus the Phase 4 clamp, η and zero-mean tests.
+- **Fixture generation** asserts that two dishonest-coordinator claims are unsatisfiable, i.e. no witness and
+  therefore no proof: settling the honest batch at base 50 (ignoring the valid override to 15), and batch 2 with
+  the pre-rotation key.
+- **Foundry ZK suite (10, real proofs):**
+  - honest override settles (quote 50, override 15, effective 8);
+  - the honest proof verifies for **exactly 1 of the 200** possible effective fees;
+  - 10 tampered inputs each rejected: quote, ciphertext field, emptied slot, key state in and out, coordinator
+    key, VRF word, batch ID, σ, proof bytes;
+  - settlement reverts on a wrong effective fee or wrong key state;
+  - cover traffic: rival garbage, a rival-key-signed override to 99 and a stale-batch override to 120 are all
+    ignored, so base is 15;
+  - key rotation across two batches: the old-key overrides to 90 and then 70 are ignored, and the key-state chain
+    links batch 1 to batch 2; a proof cannot skip the chain;
+  - 3 gas benchmarks.
+- **Foundry totals: 43 passed** (21 unit, including new queue-validation, queue-mismatch and key-registration
+  tests; 6 fuzz × 1,000; 6 invariant × 16,384 calls; 10 ZK).
+- **Python: 26 passed.**
+
+### 12.5 Remaining assumptions and gaps
+
+**Trust: coordinator privacy is the only remaining trust assumption for correctness.** The proof now forces the
+coordinator to settle at the fee implied by the fee setter's valid messages; it cannot choose the fee. But the
+coordinator holds `coord_sk`, so it can:
+- decrypt every override and reveal the fee setter's actual fee or key rotations off-chain, which restores the
+  monitoring channel the mechanism removes (the Phase 2.5 disclosure attack);
+- compute η for every batch, which removes the noise.
+
+Production needs `coord_sk` inside a TEE, or split across a threshold-MPC committee. This is the same assumption
+MACI makes about its coordinator.
+
+Not trust assumptions, but still open:
+1. **Availability.** The coordinator can refuse to settle. Funds are then refunded after `SETTLEMENT_TIMEOUT`;
+   the coordinator cannot settle incorrectly.
+2. **Queue exhaustion (DoS).** `MAX_OVERRIDES = 4` per batch, and submission is permissionless. A rival can fill
+   all 4 slots first, so the fee setter cannot override and the batch settles at the public quote. Mitigations
+   (none implemented): a submission fee or bond, larger capacity (≈2.8k gates per slot), or recursive proofs over
+   an unbounded queue as in MACI.
+3. **Sender privacy.** `msg.sender` is visible on override submissions. Relayers or a shared submission account
+   are needed.
+4. **Registration integrity.** The contract cannot check that `initialKeyState == poseidon2(pk, 0)` (no on-chain
+   Poseidon2). A wrong registration only stalls the fee setter's own pool into timeout refunds.
+5. **Signer hygiene.** The Schnorr challenge does not include the public key; this is standard for single-key
+   use. Nonce reuse by the fee setter leaks its key, as in any Schnorr scheme.
+6. **Live VRF** not integrated; **coordinator key rotation** not supported; **unaudited**, and pinned to
+   nargo 1.0.0 / bb 6.0.0.

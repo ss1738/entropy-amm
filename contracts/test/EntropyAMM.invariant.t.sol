@@ -181,8 +181,22 @@ contract Handler is Test {
         } catch {}
     }
 
-    function submitOverride(bytes calldata ct) external {
-        pool.submitEncryptedOverride(ct);
+    mapping(uint256 => uint256[36]) internal ovQueue;
+    mapping(uint256 => uint256) internal ovCount;
+
+    function submitOverride(uint256 seed) external {
+        uint256[9] memory ct;
+        ct[0] = 1;
+        ct[1] = 17631683881184975370165255887551781615748388533673675138860; // Grumpkin generator
+        for (uint256 j = 2; j < 9; ++j) {
+            ct[j] = uint256(keccak256(abi.encode(seed, j))) % pool.FIELD();
+        }
+        try pool.submitEncryptedOverride(ct) returns (uint256 b) {
+            uint256 n = ovCount[b]++;
+            for (uint256 j; j < 9; ++j) {
+                ovQueue[b][n * 9 + j] = ct[j];
+            }
+        } catch {}
     }
 
     function advance(uint256 blocks) external {
@@ -192,7 +206,7 @@ contract Handler is Test {
     function closeAndFulfil(uint256 word) external {
         uint256 b = pool.nextToSettle();
         if (b > pool.currentBatch()) return;
-        (,,, bool closed, bool ready, bool done,,,,) = pool.batches(b);
+        (,,, bool closed, bool ready, bool done,,,) = pool.batches(b);
         if (done) return;
         if (!closed) {
             if (block.number < pool.batchEnd(b)) return;
@@ -204,14 +218,14 @@ contract Handler is Test {
     function settle(uint16 base) external {
         uint256 b = pool.nextToSettle();
         if (b > pool.currentBatch()) return;
-        (,,,, bool ready, bool done,, uint256 word,,) = pool.batches(b);
+        (,,,, bool ready, bool done,,, uint256 word) = pool.batches(b);
         if (!ready || done) return;
         base = uint16(bound(base, pool.minFeeBps(), pool.maxFeeBps()));
         uint16 eff = PerturbationLib.perturbedFee(
             base, PerturbationLib.seed(word, secret), pool.sigmaMaxBps(), pool.minFeeBps(), pool.maxFeeBps()
         );
         uint256 kBefore = pool.reserve0() * pool.reserve1();
-        pool.settleBatch(b, eff, abi.encode(base, secret));
+        pool.settleBatch(b, eff, bytes32(0), ovQueue[b], abi.encode(base, secret));
         if (pool.reserve0() * pool.reserve1() < kBefore) kDecreasedInSettlement = true;
         sumQueued0 -= queued0ByBatch[b];
         sumQueued1 -= queued1ByBatch[b];
@@ -221,7 +235,7 @@ contract Handler is Test {
     function fallbackSettle() external {
         uint256 b = pool.nextToSettle();
         if (b > pool.currentBatch()) return;
-        (,,,,, bool done,,,,) = pool.batches(b);
+        (,,,,, bool done,,,) = pool.batches(b);
         if (done) return;
         vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
         pool.fallbackSettle(b);

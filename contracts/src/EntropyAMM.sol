@@ -6,9 +6,10 @@ import {IVRFProvider, IVRFConsumer} from "./interfaces/IVRFProvider.sol";
 import {IBatchVerifier} from "./interfaces/IBatchVerifier.sol";
 
 /// @title EntropyAMM
-/// @notice Reference implementation of the Phase 2.6 mechanism (docs/MATH_SPEC.md sections 8-10):
-///         constant-product pool + 4-block batched clearing + hidden fee quotes with receipt-free encrypted
-///         overrides + VRF-seeded fee perturbation whose realisation stays secret + timeout refunds.
+/// @notice Reference implementation of the Phase 2.6 mechanism (docs/MATH_SPEC.md sections 8-12):
+///         constant-product pool + 4-block batched clearing + public quote with receipt-free encrypted overrides
+///         (MACI-style key rotation, verified in zero knowledge) + VRF-seeded fee perturbation whose realisation
+///         stays secret + timeout refunds.
 /// @dev Roles. One `feeSetter` per pool is the strategic agent of the simulations (it chooses the fee);
 ///      passive LPs enter and exit freely. Two competing EntropyAMM pools for one pair are the N = 2 game.
 ///      Settlement credits outputs and refunds to `claimable` (pull payments), so no token transfer can block
@@ -31,13 +32,18 @@ contract EntropyAMM is IVRFConsumer {
     uint256 public constant MAX_SWAPS_PER_BATCH = 64; // bounds settlement gas
     uint256 public constant MINIMUM_LIQUIDITY = 1000;
     uint256 public constant BPS = 10_000;
+    uint256 public constant MAX_OVERRIDES = 4; // fixed queue capacity per batch (circuit size scales with it)
+    uint256 public constant CT_LEN = 9; // ciphertext = [eph_x, eph_y, c0..c6] in the BN254 scalar field
+    uint256 public constant FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
 
     IERC20 public immutable token0;
     IERC20 public immutable token1;
     IVRFProvider public immutable vrf;
     IBatchVerifier public immutable verifier;
     address public immutable feeSetter;
-    bytes32 public immutable secretCommitment; // keccak256(coordinator secret); the secret is never revealed
+    bytes32 public immutable secretCommitment; // reference-verifier pools only: keccak256(coordinator secret)
+    uint256 public immutable coordPkX; // coordinator Grumpkin public key (encryption target, bound in the proof)
+    uint256 public immutable coordPkY;
     uint16 public immutable minFeeBps;
     uint16 public immutable maxFeeBps;
     uint16 public immutable sigmaMaxBps;
@@ -48,6 +54,10 @@ contract EntropyAMM is IVRFConsumer {
     uint256 public reserve1;
     uint256 public escrow0; // queued swap inputs, not yet settled
     uint256 public escrow1;
+    /// @notice Hiding commitment to the fee setter's ACTIVE signing key: poseidon2(pk.x, pk.y, salt). Registered once
+    ///         by the fee setter (salt 0), then replaced at every verified settlement by a re-salted commitment, so
+    ///         observers cannot tell whether a key rotation happened (MACI-style receipt-freeness across batches).
+    bytes32 public keyState;
     uint256 public totalClaimable0; // settled outputs and refunds awaiting claim
     uint256 public totalClaimable1;
     mapping(address => uint256) public claimable0;
@@ -68,13 +78,14 @@ contract EntropyAMM is IVRFConsumer {
         bool randomReady;
         bool done;
         uint16 effectiveFeeBps;
+        uint16 publicQuoteBps; // 0 = none posted (the default fee applies)
         uint256 randomWord;
-        bytes32 quoteCommitment;
-        bytes32 overrideAccumulator;
     }
 
     mapping(uint256 => Batch) public batches;
     mapping(uint256 => mapping(uint256 => Swap)) public swaps;
+    /// @dev keccak256 of each submitted ciphertext, in submission order; settlement must present the preimages.
+    mapping(uint256 => bytes32[MAX_OVERRIDES]) internal _overrideHashes;
     uint256 public currentBatch; // id of the newest batch (0 = none yet)
     uint256 public nextToSettle = 1; // batches settle strictly in order
 
@@ -96,9 +107,9 @@ contract EntropyAMM is IVRFConsumer {
     uint256 private _lock = 1;
 
     event SwapSubmitted(uint256 indexed batchId, uint256 index, address indexed trader, bool zeroForOne, uint256 amountIn, uint256 minAmountOut);
-    event QuoteCommitted(uint256 indexed batchId, bytes32 commitment);
-    event QuoteRevealed(uint256 indexed batchId, uint16 feeBps);
-    event OverrideSubmitted(uint256 indexed batchId, uint256 index, bytes32 accumulator, bytes ciphertext);
+    event QuoteSubmitted(uint256 indexed batchId, uint16 feeBps);
+    event OverrideSubmitted(uint256 indexed batchId, uint256 index, uint256[CT_LEN] ciphertext);
+    event FeeSetterKeyRegistered(uint256 pkX, uint256 pkY, bytes32 keyState);
     event BatchClosed(uint256 indexed batchId, bool vrfRequested);
     event RandomnessFulfilled(uint256 indexed batchId, uint256 randomWord);
     event BatchSettled(uint256 indexed batchId, uint16 effectiveFeeBps, uint256 executed, uint256 refunded);
@@ -125,6 +136,10 @@ contract EntropyAMM is IVRFConsumer {
     error TransferFailed();
     error Overflow();
     error DepositNotActive();
+    error OverridesFull();
+    error BadCiphertext();
+    error OverridesMismatch();
+    error AlreadyRegistered();
 
     modifier lock() {
         if (_lock != 1) revert Locked();
@@ -133,32 +148,45 @@ contract EntropyAMM is IVRFConsumer {
         _lock = 1;
     }
 
-    constructor(
-        IERC20 _token0,
-        IERC20 _token1,
-        IVRFProvider _vrf,
-        IBatchVerifier _verifier,
-        address _feeSetter,
-        bytes32 _secretCommitment,
-        uint16 _minFeeBps,
-        uint16 _maxFeeBps,
-        uint16 _sigmaMaxBps,
-        uint16 _defaultFeeBps
-    ) {
+    struct Params {
+        IERC20 token0;
+        IERC20 token1;
+        IVRFProvider vrf;
+        IBatchVerifier verifier;
+        address feeSetter;
+        bytes32 secretCommitment;
+        uint256 coordPkX;
+        uint256 coordPkY;
+        uint16 minFeeBps;
+        uint16 maxFeeBps;
+        uint16 sigmaMaxBps;
+        uint16 defaultFeeBps;
+    }
+
+    constructor(Params memory p) {
         if (
-            address(_token0) == address(_token1) || _minFeeBps > _maxFeeBps || _maxFeeBps >= BPS
-                || _defaultFeeBps < _minFeeBps || _defaultFeeBps > _maxFeeBps
+            address(p.token0) == address(p.token1) || p.minFeeBps > p.maxFeeBps || p.maxFeeBps >= BPS
+                || p.defaultFeeBps < p.minFeeBps || p.defaultFeeBps > p.maxFeeBps
+                || ((p.coordPkX | p.coordPkY) != 0 && !onCurve(p.coordPkX, p.coordPkY))
         ) revert BadParams();
-        token0 = _token0;
-        token1 = _token1;
-        vrf = _vrf;
-        verifier = _verifier;
-        feeSetter = _feeSetter;
-        secretCommitment = _secretCommitment;
-        minFeeBps = _minFeeBps;
-        maxFeeBps = _maxFeeBps;
-        sigmaMaxBps = _sigmaMaxBps;
-        defaultFeeBps = _defaultFeeBps;
+        token0 = p.token0;
+        token1 = p.token1;
+        vrf = p.vrf;
+        verifier = p.verifier;
+        feeSetter = p.feeSetter;
+        secretCommitment = p.secretCommitment;
+        coordPkX = p.coordPkX;
+        coordPkY = p.coordPkY;
+        minFeeBps = p.minFeeBps;
+        maxFeeBps = p.maxFeeBps;
+        sigmaMaxBps = p.sigmaMaxBps;
+        defaultFeeBps = p.defaultFeeBps;
+    }
+
+    /// @notice Grumpkin membership: y^2 == x^3 - 17 over the BN254 scalar field, coordinates canonical.
+    function onCurve(uint256 x, uint256 y) public pure returns (bool) {
+        if (x >= FIELD || y >= FIELD) return false;
+        return mulmod(y, y, FIELD) == addmod(mulmod(mulmod(x, x, FIELD), x, FIELD), FIELD - 17, FIELD);
     }
 
     // ------------------------------------------------------------------ batch timing
@@ -200,30 +228,52 @@ contract EntropyAMM is IVRFConsumer {
         emit SwapSubmitted(batchId, index, msg.sender, zeroForOne, received, minAmountOut);
     }
 
-    /// @notice Disclosable quote commitment keccak256(abi.encode(feeBps, salt)). It can be opened by anyone holding
-    ///         the opening, but it binds nothing: a later encrypted override may silently replace it.
-    function submitPublicQuote(bytes32 commitment) external returns (uint256 batchId) {
+    /// @notice One-time registration of the fee setter's initial signing key. Only the commitment is stored; the
+    ///         key is emitted so the coordinator can open it. Later rotations happen privately inside encrypted
+    ///         overrides and are carried forward by `keyState`.
+    function registerFeeSetterKey(uint256 pkX, uint256 pkY, bytes32 initialKeyState) external {
         if (msg.sender != feeSetter) revert NotFeeSetter();
+        if (keyState != bytes32(0)) revert AlreadyRegistered();
+        if (!onCurve(pkX, pkY) || initialKeyState == bytes32(0) || uint256(initialKeyState) >= FIELD) revert BadParams();
+        keyState = initialKeyState;
+        emit FeeSetterKeyRegistered(pkX, pkY, initialKeyState);
+    }
+
+    /// @notice Public, non-binding quote: the starting base fee for the batch. A later valid encrypted override
+    ///         replaces it without anyone being able to tell, which makes disclosure cheap talk.
+    function submitPublicQuote(uint16 feeBps) external returns (uint256 batchId) {
+        if (msg.sender != feeSetter) revert NotFeeSetter();
+        if (feeBps < minFeeBps || feeBps > maxFeeBps) revert FeeOutOfBounds();
         batchId = _activeBatch();
-        batches[batchId].quoteCommitment = commitment;
-        emit QuoteCommitted(batchId, commitment);
+        batches[batchId].publicQuoteBps = feeBps;
+        emit QuoteSubmitted(batchId, feeBps);
     }
 
-    /// @notice Voluntary disclosure channel: proves what the QUOTE was, never what fee was executed.
-    function revealPublicQuote(uint256 batchId, uint16 feeBps, bytes32 salt) external {
-        if (keccak256(abi.encode(feeBps, salt)) != batches[batchId].quoteCommitment) revert BadParams();
-        emit QuoteRevealed(batchId, feeBps);
-    }
-
-    /// @notice Permissionless: anyone may post ciphertexts (cover traffic). Only the coordinator can decrypt and
-    ///         decide which, if any, are valid overrides from the fee setter's current key. On-chain observers see
-    ///         an opaque, append-only accumulator.
-    function submitEncryptedOverride(bytes calldata ciphertext) external returns (uint256 batchId) {
+    /// @notice Permissionless: anyone may post ciphertexts (cover traffic). Only the coordinator can decrypt them;
+    ///         the circuit applies only messages signed by the fee setter's current key and silently ignores the
+    ///         rest. Each field must be canonical and the ephemeral key on Grumpkin, so no submission can make the
+    ///         settlement proof unsatisfiable.
+    function submitEncryptedOverride(uint256[CT_LEN] calldata ciphertext) external returns (uint256 batchId) {
         batchId = _activeBatch();
         Batch storage bt = batches[batchId];
-        bytes32 acc = keccak256(abi.encode(bt.overrideAccumulator, keccak256(ciphertext)));
-        bt.overrideAccumulator = acc;
-        emit OverrideSubmitted(batchId, bt.nOverrides++, acc, ciphertext);
+        uint256 idx = bt.nOverrides;
+        if (idx >= MAX_OVERRIDES) revert OverridesFull();
+        if (!onCurve(ciphertext[0], ciphertext[1])) revert BadCiphertext();
+        for (uint256 j = 2; j < CT_LEN; ++j) {
+            if (ciphertext[j] >= FIELD) revert BadCiphertext();
+        }
+        _overrideHashes[batchId][idx] = keccak256(abi.encode(ciphertext));
+        bt.nOverrides = uint32(idx + 1);
+        emit OverrideSubmitted(batchId, idx, ciphertext);
+    }
+
+    function overrideHash(uint256 batchId, uint256 index) external view returns (bytes32) {
+        return _overrideHashes[batchId][index];
+    }
+
+    function publicQuoteOf(uint256 batchId) public view returns (uint16) {
+        uint16 q = batches[batchId].publicQuoteBps;
+        return q == 0 ? defaultFeeBps : q;
     }
 
     // ------------------------------------------------------------------ batch close, randomness, settlement
@@ -252,32 +302,69 @@ contract EntropyAMM is IVRFConsumer {
         emit RandomnessFulfilled(batchId, randomWord);
     }
 
-    /// @notice Settle with the coordinator's verified effective fee. Only the perturbed fee becomes public; the
-    ///         base fee and the perturbation stay hidden (IBatchVerifier statement).
-    function settleBatch(uint256 batchId, uint16 effectiveFeeBps, bytes calldata proof) external lock {
+    /// @notice Settle with the coordinator's verified effective fee. The caller supplies the batch's ciphertext
+    ///         queue (checked against the stored hashes, zero-padded to MAX_OVERRIDES) and the new key-state
+    ///         commitment; the proof binds both. Only the perturbed fee becomes public.
+    function settleBatch(
+        uint256 batchId,
+        uint16 effectiveFeeBps,
+        bytes32 keyStateOut,
+        uint256[MAX_OVERRIDES * CT_LEN] calldata overrides,
+        bytes calldata proof
+    ) external lock {
         if (batchId != nextToSettle) revert OutOfOrder();
         Batch storage bt = batches[batchId];
         if (!bt.randomReady || bt.done) revert NotReady();
         if (effectiveFeeBps < minFeeBps || effectiveFeeBps > maxFeeBps) revert FeeOutOfBounds();
-        IBatchVerifier.BatchStatement memory st = IBatchVerifier.BatchStatement({
-            pool: address(this),
-            batchId: batchId,
-            randomWord: bt.randomWord,
-            secretCommitment: secretCommitment,
-            quoteCommitment: bt.quoteCommitment,
-            overrideAccumulator: bt.overrideAccumulator,
-            sigmaMaxBps: sigmaMaxBps,
-            minFeeBps: minFeeBps,
-            maxFeeBps: maxFeeBps,
-            defaultFeeBps: defaultFeeBps,
-            effectiveFeeBps: effectiveFeeBps
-        });
-        if (!verifier.verifyBatch(st, proof)) revert InvalidProof();
+        _checkOverrides(batchId, bt.nOverrides, overrides);
+        if (!verifier.verifyBatch(_statement(batchId, effectiveFeeBps, keyStateOut, overrides), proof)) {
+            revert InvalidProof();
+        }
+        keyState = keyStateOut;
         bt.done = true;
         bt.effectiveFeeBps = effectiveFeeBps;
         nextToSettle = batchId + 1;
         (uint256 executed, uint256 refunded) = _execute(batchId, effectiveFeeBps);
         emit BatchSettled(batchId, effectiveFeeBps, executed, refunded);
+    }
+
+    function _checkOverrides(uint256 batchId, uint256 n, uint256[MAX_OVERRIDES * CT_LEN] calldata ov) internal view {
+        for (uint256 i; i < MAX_OVERRIDES; ++i) {
+            uint256[CT_LEN] memory ct;
+            for (uint256 j; j < CT_LEN; ++j) {
+                ct[j] = ov[i * CT_LEN + j];
+            }
+            if (i < n) {
+                if (keccak256(abi.encode(ct)) != _overrideHashes[batchId][i]) revert OverridesMismatch();
+            } else {
+                for (uint256 j; j < CT_LEN; ++j) {
+                    if (ct[j] != 0) revert OverridesMismatch();
+                }
+            }
+        }
+    }
+
+    function _statement(
+        uint256 batchId,
+        uint16 effectiveFeeBps,
+        bytes32 keyStateOut,
+        uint256[MAX_OVERRIDES * CT_LEN] calldata overrides
+    ) internal view returns (IBatchVerifier.BatchStatement memory st) {
+        st.pool = address(this);
+        st.batchId = batchId;
+        st.randomWord = batches[batchId].randomWord;
+        st.secretCommitment = secretCommitment;
+        st.coordPkX = coordPkX;
+        st.coordPkY = coordPkY;
+        st.keyStateIn = keyState;
+        st.keyStateOut = keyStateOut;
+        st.publicQuoteBps = publicQuoteOf(batchId);
+        st.sigmaMaxBps = sigmaMaxBps;
+        st.minFeeBps = minFeeBps;
+        st.maxFeeBps = maxFeeBps;
+        st.defaultFeeBps = defaultFeeBps;
+        st.effectiveFeeBps = effectiveFeeBps;
+        st.overrides = overrides;
     }
 
     /// @notice Liveness: if a batch is unsettled SETTLEMENT_TIMEOUT blocks after it ended (VRF or coordinator

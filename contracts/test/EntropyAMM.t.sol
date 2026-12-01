@@ -13,14 +13,11 @@ contract EntropyAMMTest is Fixture {
         uint256 shares = _seedLiquidity(1_000_000e18, 1_000_000e18);
         uint256 k0 = pool.reserve0() * pool.reserve1();
 
-        // fee setter posts a disclosable quote (50 bps), then silently overrides it (encrypted, opaque on-chain)
-        bytes32 salt = keccak256("salt");
+        // fee setter posts a public quote (50 bps), then silently overrides it (encrypted, opaque on-chain)
         vm.prank(feeSetter);
-        uint256 b = pool.submitPublicQuote(keccak256(abi.encode(uint16(50), salt)));
-        vm.prank(feeSetter);
-        pool.submitEncryptedOverride(hex"c1c2c3"); // real override (coordinator decrypts: 30 bps)
-        vm.prank(makeAddr("anyone"));
-        pool.submitEncryptedOverride(hex"d4d5"); // cover-traffic dummy, indistinguishable on-chain
+        uint256 b = pool.submitPublicQuote(50);
+        _submitOverride(feeSetter, _dummyCt(1)); // "real" override (mock coordinator settles at 30 bps)
+        _submitOverride(makeAddr("anyone"), _dummyCt(2)); // cover traffic, indistinguishable on-chain
 
         vm.prank(trader);
         (uint256 b2, uint256 idx) = pool.submitSwap(true, 1_000e18, 0);
@@ -50,19 +47,68 @@ contract EntropyAMMTest is Fixture {
         assertGt(a0 * a1, (1_000_000e18 - 1e15) * (1_000_000e18 - 1e15), "LP value per share grew");
     }
 
-    function test_publicQuoteIsCheapTalk() public {
-        _seedLiquidity(1e24, 1e24);
-        bytes32 salt = bytes32(uint256(7));
+    function test_publicQuoteBoundsAndDefault() public {
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        assertEq(pool.publicQuoteOf(b), DEFAULT_FEE, "no quote -> default fee");
         vm.prank(feeSetter);
-        uint256 b = pool.submitPublicQuote(keccak256(abi.encode(uint16(150), salt)));
-        pool.revealPublicQuote(b, 150, salt); // disclosure verifies the QUOTE...
-        vm.expectRevert(EntropyAMM.BadParams.selector);
-        pool.revealPublicQuote(b, 149, salt);
+        pool.submitPublicQuote(150);
+        assertEq(pool.publicQuoteOf(b), 150);
+        vm.prank(feeSetter);
+        vm.expectRevert(EntropyAMM.FeeOutOfBounds.selector);
+        pool.submitPublicQuote(MAX_FEE + 1);
+    }
+
+    // ------------------------------------------------------------------ override queue and key registration
+
+    function test_overrideQueueValidation() public {
+        for (uint256 i; i < 4; ++i) {
+            _submitOverride(makeAddr("x"), _dummyCt(i));
+        }
+        vm.expectRevert(EntropyAMM.OverridesFull.selector);
+        pool.submitEncryptedOverride(_dummyCt(9));
+        vm.roll(block.number + 4); // next batch
+        uint256[9] memory bad = _dummyCt(1);
+        bad[1] = 5; // ephemeral key off Grumpkin
+        vm.expectRevert(EntropyAMM.BadCiphertext.selector);
+        pool.submitEncryptedOverride(bad);
+        bad = _dummyCt(1);
+        bad[4] = FIELD; // non-canonical field element
+        vm.expectRevert(EntropyAMM.BadCiphertext.selector);
+        pool.submitEncryptedOverride(bad);
+    }
+
+    function test_settleRejectsWrongQueue() public {
+        _seedLiquidity(1e24, 1e24);
+        uint256 b = _submitOverride(makeAddr("x"), _dummyCt(1));
         vm.prank(trader);
         pool.submitSwap(true, 1e18, 0);
-        _closeAndRandomise(b, 42);
-        uint16 eff = _settle(b, 20); // ...but the executed base fee (an override to 20) is unverifiable
-        assertLe(eff, 20 + SIGMA);
+        _closeAndRandomise(b, 3);
+        uint16 eff = _coordinatorFee(b, 30);
+        uint256[36] memory q = _ov(b);
+        q[5] ^= 1; // tamper one ciphertext field
+        vm.expectRevert(EntropyAMM.OverridesMismatch.selector);
+        pool.settleBatch(b, eff, bytes32(0), q, abi.encode(uint16(30), SECRET));
+        q = _ov(b);
+        q[9] = 1; // claim an extra (unsubmitted) slot
+        vm.expectRevert(EntropyAMM.OverridesMismatch.selector);
+        pool.settleBatch(b, eff, bytes32(0), q, abi.encode(uint16(30), SECRET));
+        pool.settleBatch(b, eff, bytes32(uint256(77)), _ov(b), abi.encode(uint16(30), SECRET));
+        assertEq(pool.keyState(), bytes32(uint256(77)), "key state advances on settlement");
+    }
+
+    function test_registerFeeSetterKeyOnce() public {
+        vm.expectRevert(EntropyAMM.NotFeeSetter.selector);
+        pool.registerFeeSetterKey(1, G_Y, bytes32(uint256(5)));
+        vm.prank(feeSetter);
+        vm.expectRevert(EntropyAMM.BadParams.selector);
+        pool.registerFeeSetterKey(1, 5, bytes32(uint256(5))); // off curve
+        vm.prank(feeSetter);
+        pool.registerFeeSetterKey(1, G_Y, bytes32(uint256(5)));
+        assertEq(pool.keyState(), bytes32(uint256(5)));
+        vm.prank(feeSetter);
+        vm.expectRevert(EntropyAMM.AlreadyRegistered.selector);
+        pool.registerFeeSetterKey(1, G_Y, bytes32(uint256(6)));
     }
 
     // ------------------------------------------------------------------ liveness: funds can never be trapped
@@ -77,7 +123,7 @@ contract EntropyAMMTest is Fixture {
         verifier.setRejectAll(true); // coordinator offline / proofs invalid
         uint16 eff = _coordinatorFee(b, 30);
         vm.expectRevert(EntropyAMM.InvalidProof.selector);
-        pool.settleBatch(b, eff, abi.encode(uint16(30), SECRET));
+        pool.settleBatch(b, eff, bytes32(0), _ov(b), abi.encode(uint16(30), SECRET));
 
         vm.expectRevert(EntropyAMM.TimeoutNotReached.selector);
         pool.fallbackSettle(b);
@@ -102,7 +148,7 @@ contract EntropyAMMTest is Fixture {
         vm.roll(pool.batchEnd(b));
         pool.closeBatch(b); // provider reverts; closing does not
         vm.expectRevert(EntropyAMM.NotReady.selector);
-        pool.settleBatch(b, 30, abi.encode(uint16(30), SECRET));
+        pool.settleBatch(b, 30, bytes32(0), _ov(b), abi.encode(uint16(30), SECRET));
         vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
         pool.fallbackSettle(b);
         assertEq(pool.claimable0(trader), 3e18);
@@ -129,7 +175,7 @@ contract EntropyAMMTest is Fixture {
 
     function test_onlyFeeSetterQuotes() public {
         vm.expectRevert(EntropyAMM.NotFeeSetter.selector);
-        pool.submitPublicQuote(bytes32(0));
+        pool.submitPublicQuote(30);
     }
 
     function test_cannotCloseEarlyOrTwice() public {
@@ -154,7 +200,7 @@ contract EntropyAMMTest is Fixture {
         pool.closeBatch(b1);
         _closeAndRandomise(b2, 9);
         vm.expectRevert(EntropyAMM.OutOfOrder.selector);
-        pool.settleBatch(b2, 30, abi.encode(uint16(30), SECRET));
+        pool.settleBatch(b2, 30, bytes32(0), _ov(b2), abi.encode(uint16(30), SECRET));
     }
 
     function test_feeOutOfBoundsRejected() public {
@@ -163,7 +209,7 @@ contract EntropyAMMTest is Fixture {
         (uint256 b,) = pool.submitSwap(true, 1e18, 0);
         _closeAndRandomise(b, 3);
         vm.expectRevert(EntropyAMM.FeeOutOfBounds.selector);
-        pool.settleBatch(b, MAX_FEE + 1, "");
+        pool.settleBatch(b, MAX_FEE + 1, bytes32(0), _ov(b), "");
     }
 
     function test_slippageRefundsSingleSwapNotBatch() public {
@@ -325,13 +371,13 @@ contract EntropyAMMTest is Fixture {
                 vm.prank(tr);
                 (b,) = pool.submitSwap(i % 2 == 0, 1e18, 0);
             }
-            vm.prank(feeSetter);
-            pool.submitEncryptedOverride(hex"00");
+            _submitOverride(feeSetter, _dummyCt(j));
             _closeAndRandomise(b, 77);
             uint16 eff = _coordinatorFee(b, 30);
             bytes memory proof = abi.encode(uint16(30), SECRET);
+            uint256[36] memory q = _ov(b);
             uint256 g = gasleft();
-            pool.settleBatch(b, eff, proof);
+            pool.settleBatch(b, eff, bytes32(0), q, proof);
             console2.log("settleBatch gas (distinct traders), swaps =", sizes[j], g - gasleft());
         }
     }
@@ -344,10 +390,10 @@ contract EntropyAMMTest is Fixture {
         uint256 g = gasleft();
         pool.submitSwap(true, 1e18, 0);
         console2.log("submitSwap gas (warm batch)", g - gasleft());
-        bytes memory ct = new bytes(256);
+        uint256[9] memory ct = _dummyCt(7);
         g = gasleft();
         pool.submitEncryptedOverride(ct);
-        console2.log("submitEncryptedOverride gas (256-byte ciphertext)", g - gasleft());
+        console2.log("submitEncryptedOverride gas (9-field ciphertext, first slot)", g - gasleft());
         vm.stopPrank();
     }
 }
