@@ -323,6 +323,83 @@ num("LogitLongP", sci(float(p26b["calvano"]["ctl_talk_long"]["p_welfare_gt_clean
 mis = [float(p26b[e][c]["MI_msg_fee"]) for e in ("calvano", "amm") for c in ("ctl_talk_long", "ctl_talk_nash_init_long")]
 num("LongMIMax", f"{max(mis):.3f}")
 
+# ---- v2.0.2 (audit B2/B3): exact Mann-Whitney p-values and the AMM's own-game grid benchmarks
+from scipy.stats import mannwhitneyu  # noqa: E402
+
+raw26b = {e: read(f"phase26b_{e}_raw") for e in ("calvano", "amm")}
+
+
+def _welfare(env, cond):
+    return [float(r["welfare"]) for r in raw26b[env] if r["cond"] == cond]
+
+
+for env, tag in (("calvano", "Logit"), ("amm", "Amm")):
+    rf, cl = _welfare(env, "ctl_talk_long"), _welfare(env, "clean")
+    mw = mannwhitneyu(rf, cl, alternative="greater", method="exact")
+    from math import comb
+    # the paper states this p is the exact-test floor, i.e. complete separation of the two arms
+    assert abs(mw.pvalue - 1 / comb(len(rf) + len(cl), len(rf))) < 1e-15 and min(rf) > max(cl), env
+    num(f"{tag}LongPMW", sci(float(mw.pvalue)))
+num("MWSeeds", str(len(_welfare("amm", "clean"))))
+
+
+def _amm_grid_benchmarks(sigma):
+    """Lowest symmetric grid Nash and symmetric grid monopoly fee of the AMM stage game on the learning grid, with
+    liquidity at the steady state of EXPECTED returns under i.i.d. Gaussian fee jitter sigma (12-point
+    Gauss-Hermite, fees clipped to [0, 3]). Approximation: the learning environment adjusts liquidity gradually."""
+    from sim.amm_env import shares as amm_shares, supply as amm_supply
+    from sim.amm_experiments import GRID as AGRID
+    xg, wg = np.polynomial.hermite_e.hermegauss(12)
+    wg = wg / wg.sum()
+
+    def exp_r(f, L):
+        if sigma == 0:
+            F, W = np.array(f)[None, :], np.array([1.0])
+        else:
+            e1, e2 = np.meshgrid(xg, xg, indexing="ij")
+            F = np.clip(np.stack([f[0] + sigma * e1.ravel(), f[1] + sigma * e2.ravel()], 1), 0, 3)
+            W = (wg[:, None] * wg[None, :]).ravel()
+        q = amm_shares(F, np.broadcast_to(L, F.shape), AP)
+        return (W[:, None] * ((F * q - AP.lvr * L / (1 + F / AP.zeta)) / L)).sum(0)
+
+    def excess(f):
+        lL = np.log(np.full(2, AP.L0))
+        for _ in range(3000):
+            new = np.log(amm_supply(exp_r(f, np.exp(lL)), AP))
+            if np.abs(new - lL).max() < 1e-12:
+                break
+            lL = 0.7 * lL + 0.3 * new
+        L = np.exp(lL)
+        return (exp_r(f, L) - AP.r0) * L
+
+    m = len(AGRID)
+    T = np.array([[excess([AGRID[i], AGRID[j]]) for j in range(m)] for i in range(m)])
+    nash = [AGRID[i] for i in range(m) if T[i, i, 0] >= T[:, i, 0].max() - 1e-12 and T[i, i, 1] >= T[i, :, 1].max() - 1e-12]
+    return min(nash), AGRID[int(np.argmax([T[i, i].sum() for i in range(m)]))]
+
+
+gN0, gM0 = _amm_grid_benchmarks(0.0)
+gN1, gM1 = _amm_grid_benchmarks(0.13)
+assert (gN0, gM0) == (gN1, gM1), "sigma = 0.13 moves the AMM grid benchmarks: update the paper text"
+num("AmmGridNash", f"{gN0:.4f}")
+num("AmmGridMon", f"{gM0:.4f}")
+num("AmmContNash", f"{amm_nash:.4f}")
+num("AmmContMon", f"{amm_mon:.4f}")
+
+
+def _to_grid(phi_cont):
+    fee = amm_nash + phi_cont * (amm_mon - amm_nash)
+    return f3((fee - gN0) / (gM0 - gN0))
+
+
+num("AmmVerifPhiGrid", _to_grid(float(p26["amm"]["C_verifiable"]["phi"])))
+num("AmmLongPhiGrid", _to_grid(float(p26b["amm"]["ctl_talk_long"]["phi"])))
+num("AmmNoneLongPhiGrid", _to_grid(float(p26b["amm"]["ctl_none_long"]["phi"])))
+from sim.amm_experiments import ETA as AMM_ETA  # noqa: E402
+num("AmmLiqRate", f"{AMM_ETA:g}")
+num("AmmLmin", f"{AP.Lmin:g}")
+num("AmmLmax", f"{AP.Lmax:g}")
+
 fig, axes = plt.subplots(1, 2, figsize=(6.6, 2.6), sharey=True)
 BAR = [("clean", "p26", "clean", "clean"), ("none", "p26", "C_none", "C"),
        ("verif", "p26", "C_verifiable", "C +\nverifiable"), ("binary", "p26", "C_binary_talk", "C +\nRF"),

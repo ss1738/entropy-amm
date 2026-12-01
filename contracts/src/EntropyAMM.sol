@@ -374,19 +374,19 @@ contract EntropyAMM is IVRFConsumer {
 
     // ------------------------------------------------------------------ batch close, randomness, settlement
 
-    /// @notice Anyone may close a finished batch. A reverting VRF provider cannot block closing; the batch then
-    ///         settles through the timeout refund path.
+    /// @notice Anyone may close a finished batch. Closing and the VRF request are atomic: if the request fails (for
+    ///         example out of gas, or an unfunded subscription) the whole call reverts and the batch stays open, so
+    ///         anyone can retry. Swallowing the failure would let a caller pick a gas limit that closes the batch
+    ///         without randomness, forcing it into the refund path (v2.0.2 audit finding B1). If the VRF stays
+    ///         unavailable, fallbackSettle still refunds every swap after the timeout (it does not require closing).
     function closeBatch(uint256 batchId) external {
         Batch storage bt = batches[batchId];
         if (batchId == 0 || batchId > currentBatch) revert BadParams();
         if (block.number < batchEnd(batchId)) revert BatchNotOver();
         if (bt.closed) revert AlreadyClosed();
         bt.closed = true;
-        bool ok;
-        try vrf.requestRandomness(batchId) {
-            ok = true;
-        } catch {}
-        emit BatchClosed(batchId, ok);
+        vrf.requestRandomness(batchId);
+        emit BatchClosed(batchId, true);
     }
 
     function fulfillRandomness(uint256 batchId, uint256 randomWord) external override {

@@ -8,7 +8,7 @@ import pytest
 from mpc.dkg import ComplaintError, run_dkg
 from mpc.grumpkin import FIELD, G, ORDER, SUBSETS, add, lagrange, limbs, mul, on_curve
 from mpc.noir import ZK, compile_workspace, run
-from mpc.threshold import combine, noise_share, partial_decrypt
+from mpc.threshold import combine, dleq_nonce, noise_share, partial_decrypt
 
 SIGMA = 14
 
@@ -64,6 +64,18 @@ def test_dleq_partial_decryption_combines_to_joint_ecdh(committee):
         da, _, _ = partial_decrypt(a, committee.shares[a], eph, f"t{s}")
         db, _, _ = partial_decrypt(b, committee.shares[b], eph, f"t{s}")
         assert combine(s, da, db) == joint_ecdh
+
+
+def test_dleq_nonce_bound_to_key_and_transcript(committee):
+    """Audit item (v2.0.2): nonces depend on sk and the statement, so label reuse across ciphertexts is safe."""
+    sk = committee.shares[1]
+    e1, e2 = mul(h("eph-n1")), mul(h("eph-n2"))
+    k = dleq_nonce(sk, 1, e1, "same label", 0)
+    assert k == dleq_nonce(sk, 1, e1, "same label", 0), "deterministic"
+    assert k != dleq_nonce(sk, 1, e2, "same label", 0), "same label, different ciphertext -> different nonce"
+    assert k != dleq_nonce(committee.shares[2], 1, e1, "same label", 0), "bound to the secret share"
+    assert k != dleq_nonce(sk, 2, e1, "same label", 0), "bound to the member index"
+    assert 0 < k < min(FIELD, ORDER)
 
 
 # ------------------------------------------------------------------ attack 1: one member cannot decrypt

@@ -1178,6 +1178,30 @@ measured.
    not bound to a pool address. Replaying a proof against another pool would still require an identical
    committee, key state and VRF word, and binding `pool` is a straightforward v2.1 circuit addition (one more
    public input).
+10. **No Poseidon2 domain separation.** The Schnorr challenge, keystream, key-state commitment, noise commitment
+    and salt are all 3-input Poseidon2 with the same length-based IV. The Schnorr challenge also omits the signer's
+    public key. The red-team audit found no exploit (every cross-use tried requires a discrete log), but v2.1
+    should prepend a distinct domain tag to each use and bind the public key into the challenge.
+11. **Commit/close race.** Members must commit noise shares before `closeBatch`, which is permissionless once the
+    window ends. If a batch is opened in its last block, a caller can close it before the commitments land. The
+    batch then lacks a quorum and times out to refunds. This is a liveness issue, not a safety issue; a guaranteed
+    commit window after the batch ends would close it.
+12. **Joint-Feldman DKG bias.** An adversarial dealer in joint-Feldman can bias the distribution of the joint public
+    key (Gennaro, Jarecki, Krawczyk and Rabin, 1999). This is acceptable for an ECDH encryption key, but a
+    deployment should use their Pedersen-VSS-based protocol if an unbiased key matters. The implementation also
+    has no complaint or disqualification round: a detected cheat aborts the DKG.
+
+**Fixed in v2.0.2 (red-team audit).**
+- **B1, VRF griefing.** `closeBatch` used to swallow a failed VRF request, so a caller could pick a gas limit
+  (57,000 with the adapter) that closed the batch without randomness and forced it to refund. Closing and the
+  request are now atomic: a failed request reverts and leaves the batch open for a retry. `fallbackSettle` still
+  refunds after the timeout. Regression test: `test_closeBatchRevertsOnVrfOutOfGas`, which sweeps every gas limit
+  from 30k to 400k.
+- **DLEQ nonces.** These are now derived RFC 6979-style: HMAC-SHA256 keyed by the member's share, over the DLEQ
+  transcript (`mpc/threshold.py`, `dleq_nonce`). Reusing a label across ciphertexts can no longer repeat a nonce
+  and leak the share. Test: `test_dleq_nonce_bound_to_key_and_transcript`. Proofs made with the new nonces were
+  checked against the circuit's DLEQ assertions. Fixture Schnorr signatures in `zk/gen_fixtures.py` still use
+  label-derived nonces over test keys only.
 
 ### 13.9 Tests [MEASURED]
 

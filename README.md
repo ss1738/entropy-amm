@@ -21,12 +21,12 @@ it from the prover needs collaborative proving (a co-SNARK) or a TEE prover (sec
 v2.0.0 replaces the single coordinator key with a 2-of-3 threshold committee. It uses a joint-Feldman DKG on Grumpkin
 and DLEQ-verified threshold decryption, both checked in the circuit, plus committed per-member noise shares.
 It also adds a flat anti-DoS override bond and a Chainlink VRF v2.5 adapter with a Base Sepolia deployment script.
-Section 13 of `docs/MATH_SPEC.md` has the measurements. 104 tests: 26 simulation, 8 mpc, 15 Noir, 55 Foundry.
+Section 13 of `docs/MATH_SPEC.md` has the measurements. As of v2.0.2: 106 tests (26 simulation, 9 mpc, 15 Noir, 56 Foundry).
 
 ```
 .venv/bin/python -m pytest mpc/tests -s                  # DKG, threshold ECDH, single-member attack tests
 .venv/bin/python zk/gen_fixtures.py                      # v2 threshold fixtures + verifier
-cd contracts && forge test                               # 55 tests
+cd contracts && forge test --force                       # 56 tests
 forge script script/DeployL2.s.sol --rpc-url https://sepolia.base.org   # dry run, no broadcast
 python3 script/l2_costs.py                               # Base L2 USD costs -> results/l2_costs.json
 ```
@@ -41,7 +41,7 @@ stop tabular RL market makers from learning tacit collusion (Calvano et al. 2020
 3. Batching alone is a discount-rate artifact. With per-block discount 0.95 it looks decisive (Phi 0.095); at 0.999 converged learners re-collude (Phi 0.445) and punish defection.
 4. At realistic patience only hidden quotes + batching + noise suppress collusion (Phi 0.110). Here noise is necessary.
 5. Self-disclosure defeats hidden quotes. LPs learn to open their own commitments, and collusion returns. Default learning schedule (logit game): Phi 0.740. Slow schedule: Phi 0.796 in the logit game and 0.802 in a constant-product AMM with LVR and LP entry/exit.
-6. Receipt-free overrides (unverifiable cheap talk) remove punishment. Messages become babble and secret undercuts go unpunished. At the pre-registered horizon Phi was 0.26-0.39, which fails the 0.20 gate. A convergence control (section 9.4, 10x horizon) shows that was a training-length artifact. Converged learners reach Phi 0.082 (logit) and 0.097 (AMM), level with no disclosure. AMM net retail surplus rises from 0.578 to 1.452 (p = 5e-23).
+6. Receipt-free overrides (unverifiable cheap talk) remove punishment. Messages become babble and secret undercuts go unpunished. At the pre-registered horizon Phi was 0.26-0.39, which fails the 0.20 gate. A convergence control (section 9.4), a 10x horizon added after that failure, shows it was a training-length artifact: with it 70% of logit and 95% of AMM sessions converge, Phi falls to 0.082 (logit) and 0.097 (AMM), level with no disclosure, and AMM net retail surplus rises from 0.578 to 1.452 (exact one-sided Mann-Whitney p = 7.3e-12: every receipt-free seed beats every clean-market seed).
 7. Measurement lesson: a collusion index on realised profit, or against unperturbed benchmarks, is confounded under noise. Use posted fees against the perturbed game's own equilibrium (section 7.1).
 
 ## Reproduce
@@ -81,8 +81,8 @@ bb gates -b target/batch_fee.json
 ```
 cd contracts
 forge build
-forge test                 # 55 tests: 24 unit, 6 fuzz (1,000 runs), 7 invariant (256 x 64), 10 ZK (real proofs),
-                           # 8 Chainlink VRF adapter
+forge test --force         # 56 tests: 24 unit, 6 fuzz (1,000 runs), 7 invariant (256 x 64), 10 ZK (real proofs),
+                           # 9 Chainlink VRF adapter. --force avoids a stale build cache reporting 0 tests
 forge test --gas-report
 forge test --match-test "test_gas" -vv   # per-action and per-batch gas, mock and real verifier
 ```

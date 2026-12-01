@@ -9,6 +9,7 @@ import {IERC20} from "../src/interfaces/IERC20.sol";
 import {IVRFProvider} from "../src/interfaces/IVRFProvider.sol";
 import {IBatchVerifier} from "../src/interfaces/IBatchVerifier.sol";
 import {MockERC20, ReferenceBatchVerifier} from "./mocks/Mocks.sol";
+import {PerturbationLib} from "../src/libraries/PerturbationLib.sol";
 
 /// Mock of the Chainlink VRF v2.5 coordinator: records requests and calls the consumer back like the real one.
 contract MockVRFCoordinatorV2Plus is IVRFCoordinatorV2Plus {
@@ -40,6 +41,7 @@ contract ChainlinkVRFAdapterTest is Test {
     MockERC20 t1;
     ReferenceBatchVerifier verifier;
     address trader = makeAddr("trader");
+    bytes32 constant SECRET = keccak256("adapter test coordinator secret");
 
     function setUp() public {
         vm.roll(1000);
@@ -55,7 +57,7 @@ contract ChainlinkVRFAdapterTest is Test {
                 vrf: IVRFProvider(address(adapter)),
                 verifier: IBatchVerifier(address(verifier)),
                 feeSetter: makeAddr("feeSetter"),
-                secretCommitment: bytes32(0),
+                secretCommitment: keccak256(abi.encode(SECRET)),
                 coordPkX: 0,
                 coordPkY: 0,
                 minFeeBps: 1,
@@ -79,6 +81,48 @@ contract ChainlinkVRFAdapterTest is Test {
         (b,) = pool.submitSwap(true, 1e18, 0);
         vm.roll(pool.batchEnd(b));
         pool.closeBatch(b);
+    }
+
+    /// Regression for audit finding B1 (v2.0.2): no gas limit can close a batch without a VRF request. Every attempt
+    /// either succeeds with the request made, or reverts and leaves the batch open; afterwards it settles normally.
+    function test_closeBatchRevertsOnVrfOutOfGas() public {
+        address lp = makeAddr("lp");
+        t0.mint(lp, 1e30);
+        t1.mint(lp, 1e30);
+        vm.startPrank(lp);
+        t0.approve(address(pool), type(uint256).max);
+        t1.approve(address(pool), type(uint256).max);
+        pool.addLiquidity(1e24, 1e24, 0);
+        vm.stopPrank();
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        vm.prank(pool.committeeMember(1));
+        pool.commitNoiseShare(b, 1, bytes32(uint256(11)));
+        vm.prank(pool.committeeMember(2));
+        pool.commitNoiseShare(b, 2, bytes32(uint256(22)));
+        vm.roll(pool.batchEnd(b));
+
+        uint256 reverted;
+        for (uint256 g = 30_000; g < 400_000; g += 1_000) {
+            uint256 snap = vm.snapshotState();
+            (bool ok,) = address(pool).call{gas: g}(abi.encodeCall(EntropyAMM.closeBatch, (b)));
+            (,,, bool closed,,,,,,,) = pool.batches(b);
+            (bool requested,) = adapter.batchOfRequest(1);
+            assertEq(closed, ok, "closed exactly when the call succeeded");
+            assertEq(requested, ok, "closed implies a VRF request was made");
+            if (!ok) ++reverted;
+            if (g == 57_000) assertFalse(ok, "the former griefing gas limit now reverts");
+            vm.revertToState(snap);
+        }
+        assertGt(reverted, 0);
+
+        pool.closeBatch(b); // normal close afterwards
+        coord.fulfill(adapter, 1, 0xC0FFEE);
+        (,,,,,,,,,, uint256 word) = pool.batches(b);
+        uint16 eff = PerturbationLib.perturbedFee(30, PerturbationLib.seed(word, SECRET), 14, 1, 200);
+        uint256[36] memory none;
+        pool.settleBatch(b, eff, bytes32(0), none, abi.encode(uint16(30), SECRET));
+        assertGt(pool.claimable1(trader), 0, "batch settled normally");
     }
 
     function test_requestUsesV25RequestFormat() public {

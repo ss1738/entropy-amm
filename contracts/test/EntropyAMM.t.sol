@@ -141,15 +141,17 @@ contract EntropyAMMTest is Fixture {
         assertEq(pool.nextToSettle(), b + 1);
     }
 
-    function test_fallback_vrfOffline_closeStillWorks() public {
+    /// VRF offline: closing reverts and leaves the batch open (retryable); the refund path still works.
+    function test_fallback_vrfOffline_closeRevertsRefundStillWorks() public {
         _seedLiquidity(1e24, 1e24);
         vrf.setOffline(true);
         vm.prank(trader);
         (uint256 b,) = pool.submitSwap(true, 3e18, 0);
         vm.roll(pool.batchEnd(b));
-        pool.closeBatch(b); // provider reverts; closing does not
-        vm.expectRevert(EntropyAMM.NotReady.selector);
-        pool.settleBatch(b, 30, bytes32(0), _ov(b), abi.encode(uint16(30), SECRET));
+        vm.expectRevert(bytes("vrf offline"));
+        pool.closeBatch(b); // provider reverts, so closing reverts atomically
+        (,,, bool closed,,,,,,,) = pool.batches(b);
+        assertFalse(closed, "batch stays open for a retry");
         vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
         pool.fallbackSettle(b);
         assertEq(pool.claimable0(trader), 3e18);
