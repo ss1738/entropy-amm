@@ -587,3 +587,112 @@ Open risks a GO would carry:
    out of sample, and it was not run against receipt-free talk.
 3. The AMM is stylised and uncalibrated.
 4. Novelty is unverified against the delayed-monitoring and MACI literatures.
+
+## 10. Reference Smart Contract & Gas Benchmarks
+
+Status: `contracts/` unlocked by the project owner after 9.4. This is a self-contained Foundry reference
+implementation (`contracts/src/EntropyAMM.sol`, no external AMM dependencies). It is **unaudited and not for
+deployment**.
+
+Build and test: `cd contracts && forge test`. Gas: `forge test --gas-report`. Compiler: solc 0.8.28,
+optimizer on, 200 runs.
+
+### 10.1 Mapping from the model to the contract
+
+| Model (sections 8-9) | Contract |
+|---|---|
+| strategic LP choosing a fee | one `feeSetter` per pool; two competing pools = the N=2 game |
+| passive liquidity entry and exit | permissionless `addLiquidity` / `removeLiquidity`, ERC-20 LP shares |
+| batch B=4, reveal one batch late | 4-block aligned batches; the fee becomes public only at `settleBatch`, after the batch ends |
+| hidden quote, disclosable | `submitPublicQuote(commitment)` + `revealPublicQuote` (proves the quote, never the executed fee) |
+| receipt-free override | `submitEncryptedOverride(ciphertext)`: permissionless (cover traffic), opaque append-only accumulator |
+| fee jitter $\sigma$ | $\eta$ uniform on $[-\sigma_{\max}, \sigma_{\max}]$ bps, clipped to [MIN, MAX] |
+| uniform batch fee | every queued swap clears at the one perturbed fee (executed FIFO against the curve) |
+
+### 10.2 Deliberate deviation from the Phase 3 directive (perturbation secrecy)
+
+The directive had the contract derive $\eta$ deterministically from the public VRF word. Then anyone can compute
+$\eta$, and the base fee leaks as effective − $\eta$. [MEASURED,
+`test_literalPublicPerturbationLeaksBaseFee`] Over 2,000 words that design leaks 2,000/2,000 base fees. That
+is exactly the noise-free variant section 8.1 rejected (hidden + B4 + $\sigma$=0 re-colludes, $\Phi$ 0.445).
+
+Implemented instead:
+- $\eta$ is seeded by keccak256(VRF word, coordinator secret).
+- The secret is committed on-chain (`secretCommitment`) and never revealed.
+- `IBatchVerifier` proves the derivation, the clamp, and the override-selection rule without revealing the base
+  fee.
+- The contract checks the fee bounds and binds the proof to this batch's VRF word, quote commitment and override
+  accumulator.
+
+Under the secret-seeded design the same attack recovers the base fee only by chance (asserted < 10% over 2,000
+words; the chance rate is 1/29). The trust in the coordinator secret is the same trust section 9.5 already lists.
+
+### 10.3 Test results [MEASURED, `forge test`]
+
+26 Foundry tests passed, 0 failed. Python `pytest sim/tests`: 26 passed.
+
+- **Unit (15):**
+  - full lifecycle (LP entry → quote → override and cover traffic → swap → close → VRF → verified settlement →
+    claim → LP exit with grown k);
+  - quote disclosure is cheap talk;
+  - timeout refunds with the coordinator offline, the VRF offline (close still succeeds), and a batch never closed;
+  - access control (VRF-only fulfil, fee-setter-only quotes);
+  - ordering (in-order settlement, no early or double close);
+  - fee-bound rejection;
+  - per-swap slippage refund without failing the batch;
+  - 64-swap batch cap;
+  - the leak demonstration;
+  - two gas benchmarks.
+- **Fuzz (6, 1,000 runs each):**
+  - perturbed fee within [MIN, MAX] for every word, base and secret;
+  - bounds for any $\sigma_{\max}$ and any bounds;
+  - k non-decreasing for any reserves, size and fee;
+  - end-to-end settle of any swap (escrow returns to 0, k up, solvent);
+  - exact zero mean over a full period of the seed (sum = 0);
+  - empirical zero mean over 5,000 secret-seeded words: |sum| < 4 standard errors, and $E[\eta^2]$ within 10%
+    of the exact 70 bps².
+- **Invariant (5; 256 runs × 64 depth = 16,384 calls each, 0 reverts).** The handler adds and removes liquidity,
+  swaps, posts overrides, advances blocks, closes, fulfils, settles, falls back and claims. Invariants:
+  - solvency: balance ≥ reserves + escrow + unclaimed, for both tokens;
+  - escrow equals independently tracked queued inputs;
+  - k never decreases inside settlement;
+  - batches settle as a contiguous prefix;
+  - LP shares are always backed by non-zero reserves.
+
+  Suite-wide call counts from the gas report: `settleBatch` 1,265, `fallbackSettle` 6,471. These counts mix the
+  unit, fuzz and invariant suites.
+
+### 10.4 Gas [MEASURED, `test_gas_*` with `-vv` and `--gas-report`]
+
+| action | gas |
+|---|---|
+| `submitSwap` (batch already open) | 58,525 |
+| `submitEncryptedOverride` (256-byte ciphertext) | 29,523 |
+| `settleBatch`, 1 swap | 58,906 |
+| `settleBatch`, 8 swaps, distinct traders | 258,472 |
+| `settleBatch`, 32 swaps, distinct traders | 867,737 |
+| `settleBatch`, 64 swaps (cap), distinct traders | 1,680,146 (≈ 25.7k per extra swap) |
+| `closeBatch` (gas report, median) | 57,977 |
+| `claim` (gas report, median / max) | 32,901 / 62,862 |
+| deployment | 2,465,255 (11,981 bytes) |
+
+Cost per retail swap, all-in: about 58.5k submit + 25.7k settlement share + 33–63k claim ≈ **117–147k gas**,
+plus amortised close and fulfil. A direct Uniswap-v2 swap costs roughly 100k gas
+[GUESS: not measured here]. Benchmarking with one repeated trader understates settlement (322k for 64 swaps),
+because claimable slots stay warm; the numbers above use distinct traders.
+
+### 10.5 Known limitations (not fixed; listed for review)
+
+1. **The reference verifier is insecure by design.** Its "proof" reveals the base fee and the secret, and it does
+   not check override validity. A real deployment needs a TEE attestation or a ZK circuit for the full
+   `IBatchVerifier` statement. Neither is built.
+2. **Sender linkage.** Override ciphertexts are permissionless, but `msg.sender` is visible. Unlinkability needs
+   relayers or a shared submission account, as in MACI.
+3. **JIT liquidity.** Liquidity can be added just before `settleBatch` and removed after, capturing batch fees. A
+   possible fix is to lock entries until the next batch. Not modelled in the simulations either.
+4. **Execution is FIFO within a batch** at one uniform fee, not at one uniform clearing price. Order is
+   submission order, so the settler cannot reorder it. Block builders still order the submissions.
+5. **Fee parameters are illustrative.** The defaults (default 30, bounds [1, 200], $\sigma_{\max}$ 14 bps) are
+   scaled from the simulation, not calibrated to market data.
+6. **The VRF is a mock.** Integration with a real provider (Chainlink VRF v2.5 or similar) is not done.
+7. **No formal audit and no formal verification.**

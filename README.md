@@ -3,7 +3,9 @@
 Research result, not a product. Final status (section 9.5): hidden quotes + batching + VRF noise + receipt-free
 overrides keep converged RL market makers near competitive fees (Phi <= 0.20) in both test environments, and raise
 net retail surplus. The GO gate is met only with converged learners, and it depends on an unmodelled trust
-assumption (an honest MACI coordinator or TEE/MPC committee). `contracts/` remains locked pending an owner decision.
+assumption (an honest MACI coordinator or TEE/MPC committee). The owner unlocked `contracts/` after that control.
+`contracts/` now holds an unaudited Foundry reference implementation (section 10). Its perturbation is
+secret-seeded, because a public-VRF-only perturbation leaks the base fee (section 10.2).
 Full derivations, pre-registered protocols, every table with 95% bootstrap CIs, and the disclosed post-hoc
 changes are in `docs/MATH_SPEC.md` (sections 1-9). Each number there names the command that produced it.
 
@@ -32,6 +34,16 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python numpy sc
 .venv/bin/python -m sim.phase26 all           # receipt-free overrides
 .venv/bin/python -m sim.phase26 controls      # convergence / initialisation controls (long: ~10 min)
 ```
+
+## Contracts (reference implementation, unaudited)
+```
+cd contracts
+forge build
+forge test                 # 26 tests: 15 unit, 6 fuzz (1,000 runs each), 5 invariant (256 x 64)
+forge test --gas-report
+forge test --match-test test_gas -vv   # per-action and per-batch gas benchmarks
+```
+forge-std (v1.9.4) is vendored under `contracts/lib/forge-std`; `foundry.toml` sets `offline = true`.
 
 ## Limits
 - Tabular Q-learning and actor-critic only, with N = 2 LPs.

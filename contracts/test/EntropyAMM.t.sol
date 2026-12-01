@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {console2} from "forge-std/console2.sol";
+import {Fixture} from "./Base.t.sol";
+import {EntropyAMM} from "../src/EntropyAMM.sol";
+import {PerturbationLib} from "../src/libraries/PerturbationLib.sol";
+
+contract EntropyAMMTest is Fixture {
+    // ------------------------------------------------------------------ lifecycle
+
+    function test_fullLifecycle() public {
+        uint256 shares = _seedLiquidity(1_000_000e18, 1_000_000e18);
+        uint256 k0 = pool.reserve0() * pool.reserve1();
+
+        // fee setter posts a disclosable quote (50 bps), then silently overrides it (encrypted, opaque on-chain)
+        bytes32 salt = keccak256("salt");
+        vm.prank(feeSetter);
+        uint256 b = pool.submitPublicQuote(keccak256(abi.encode(uint16(50), salt)));
+        vm.prank(feeSetter);
+        pool.submitEncryptedOverride(hex"c1c2c3"); // real override (coordinator decrypts: 30 bps)
+        vm.prank(makeAddr("anyone"));
+        pool.submitEncryptedOverride(hex"d4d5"); // cover-traffic dummy, indistinguishable on-chain
+
+        vm.prank(trader);
+        (uint256 b2, uint256 idx) = pool.submitSwap(true, 1_000e18, 0);
+        assertEq(b2, b);
+        assertEq(idx, 0);
+        assertEq(pool.escrow0(), 1_000e18);
+
+        _closeAndRandomise(b, 0xABCDEF);
+        uint256 expectOut = pool.getAmountOut(1_000e18, pool.reserve0(), pool.reserve1(), _coordinatorFee(b, 30));
+        uint16 eff = _settle(b, 30);
+        assertGe(eff, MIN_FEE);
+        assertLe(eff, MAX_FEE);
+        assertTrue(eff >= 30 - SIGMA && eff <= 30 + SIGMA);
+
+        assertEq(pool.claimable1(trader), expectOut);
+        assertEq(pool.escrow0(), 0);
+        assertGt(pool.reserve0() * pool.reserve1(), k0, "fees grow k");
+
+        uint256 bal1 = t1.balanceOf(trader);
+        vm.prank(trader);
+        pool.claim();
+        assertEq(t1.balanceOf(trader) - bal1, expectOut);
+
+        // LP exit: receives its pro-rata reserves including the fee
+        vm.prank(lp);
+        (uint256 a0, uint256 a1) = pool.removeLiquidity(shares, 0, 0);
+        assertGt(a0 * a1, (1_000_000e18 - 1e15) * (1_000_000e18 - 1e15), "LP value per share grew");
+    }
+
+    function test_publicQuoteIsCheapTalk() public {
+        _seedLiquidity(1e24, 1e24);
+        bytes32 salt = bytes32(uint256(7));
+        vm.prank(feeSetter);
+        uint256 b = pool.submitPublicQuote(keccak256(abi.encode(uint16(150), salt)));
+        pool.revealPublicQuote(b, 150, salt); // disclosure verifies the QUOTE...
+        vm.expectRevert(EntropyAMM.BadParams.selector);
+        pool.revealPublicQuote(b, 149, salt);
+        vm.prank(trader);
+        pool.submitSwap(true, 1e18, 0);
+        _closeAndRandomise(b, 42);
+        uint16 eff = _settle(b, 20); // ...but the executed base fee (an override to 20) is unverifiable
+        assertLe(eff, 20 + SIGMA);
+    }
+
+    // ------------------------------------------------------------------ liveness: funds can never be trapped
+
+    function test_fallback_coordinatorOffline_refundsEverything() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 5e18, 0);
+        vm.prank(trader);
+        pool.submitSwap(false, 7e18, 0);
+        _closeAndRandomise(b, 1);
+        verifier.setRejectAll(true); // coordinator offline / proofs invalid
+        uint16 eff = _coordinatorFee(b, 30);
+        vm.expectRevert(EntropyAMM.InvalidProof.selector);
+        pool.settleBatch(b, eff, abi.encode(uint16(30), SECRET));
+
+        vm.expectRevert(EntropyAMM.TimeoutNotReached.selector);
+        pool.fallbackSettle(b);
+        vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
+        uint256 b0 = t0.balanceOf(trader);
+        uint256 b1 = t1.balanceOf(trader);
+        vm.prank(makeAddr("keeper"));
+        pool.fallbackSettle(b);
+        vm.prank(trader);
+        pool.claim();
+        assertEq(t0.balanceOf(trader) - b0, 5e18);
+        assertEq(t1.balanceOf(trader) - b1, 7e18);
+        assertEq(pool.escrow0() + pool.escrow1(), 0);
+        assertEq(pool.nextToSettle(), b + 1);
+    }
+
+    function test_fallback_vrfOffline_closeStillWorks() public {
+        _seedLiquidity(1e24, 1e24);
+        vrf.setOffline(true);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 3e18, 0);
+        vm.roll(pool.batchEnd(b));
+        pool.closeBatch(b); // provider reverts; closing does not
+        vm.expectRevert(EntropyAMM.NotReady.selector);
+        pool.settleBatch(b, 30, abi.encode(uint16(30), SECRET));
+        vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
+        pool.fallbackSettle(b);
+        assertEq(pool.claimable0(trader), 3e18);
+    }
+
+    function test_fallback_neverClosed() public {
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 2e18, 0); // empty pool, nobody ever closes
+        vm.roll(pool.batchEnd(b) + pool.SETTLEMENT_TIMEOUT() + 1);
+        pool.fallbackSettle(b);
+        assertEq(pool.claimable0(trader), 2e18);
+    }
+
+    // ------------------------------------------------------------------ access control and ordering
+
+    function test_onlyVRFCanFulfil() public {
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        vm.roll(pool.batchEnd(b));
+        pool.closeBatch(b);
+        vm.expectRevert(EntropyAMM.NotVRF.selector);
+        pool.fulfillRandomness(b, 5);
+    }
+
+    function test_onlyFeeSetterQuotes() public {
+        vm.expectRevert(EntropyAMM.NotFeeSetter.selector);
+        pool.submitPublicQuote(bytes32(0));
+    }
+
+    function test_cannotCloseEarlyOrTwice() public {
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        vm.expectRevert(EntropyAMM.BatchNotOver.selector);
+        pool.closeBatch(b);
+        vm.roll(pool.batchEnd(b));
+        pool.closeBatch(b);
+        vm.expectRevert(EntropyAMM.AlreadyClosed.selector);
+        pool.closeBatch(b);
+    }
+
+    function test_settleInOrderOnly() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b1,) = pool.submitSwap(true, 1e18, 0);
+        vm.roll(pool.batchEnd(b1));
+        vm.prank(trader);
+        (uint256 b2,) = pool.submitSwap(true, 1e18, 0);
+        assertEq(b2, b1 + 1);
+        pool.closeBatch(b1);
+        _closeAndRandomise(b2, 9);
+        vm.expectRevert(EntropyAMM.OutOfOrder.selector);
+        pool.settleBatch(b2, 30, abi.encode(uint16(30), SECRET));
+    }
+
+    function test_feeOutOfBoundsRejected() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 0);
+        _closeAndRandomise(b, 3);
+        vm.expectRevert(EntropyAMM.FeeOutOfBounds.selector);
+        pool.settleBatch(b, MAX_FEE + 1, "");
+    }
+
+    function test_slippageRefundsSingleSwapNotBatch() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        (uint256 b,) = pool.submitSwap(true, 1e18, 1e30); // impossible minOut
+        vm.prank(trader);
+        pool.submitSwap(true, 1e18, 0);
+        _closeAndRandomise(b, 4);
+        _settle(b, 30);
+        assertEq(pool.claimable0(trader), 1e18, "first swap refunded");
+        assertGt(pool.claimable1(trader), 0, "second swap executed");
+    }
+
+    function test_batchCapBoundsSettlementGas() public {
+        _seedLiquidity(1e24, 1e24);
+        for (uint256 i; i < pool.MAX_SWAPS_PER_BATCH(); ++i) {
+            vm.prank(trader);
+            pool.submitSwap(true, 1e15, 0);
+        }
+        vm.prank(trader);
+        vm.expectRevert(EntropyAMM.BatchFull.selector);
+        pool.submitSwap(true, 1e15, 0);
+    }
+
+    // ------------------------------------------------------------------ why the perturbation must stay secret
+
+    /// @notice The directive's literal design (eta derived from the PUBLIC VRF word alone) lets anyone recover the
+    ///         base fee as effective - eta whenever the result is not clipped, i.e. the noise hides nothing. With the
+    ///         committed-secret seed, the same attack recovers the base fee only by chance (~1/(2 sigma + 1)).
+    function test_literalPublicPerturbationLeaksBaseFee() public pure {
+        uint256 leakedPublic;
+        uint256 leakedSecret;
+        uint256 N = 2000;
+        for (uint256 i; i < N; ++i) {
+            uint256 word = uint256(keccak256(abi.encode("vrf", i)));
+            uint16 base = uint16(20 + (i % 100));
+            uint16 effPublic = PerturbationLib.perturbedFee(base, word, SIGMA, MIN_FEE, MAX_FEE);
+            uint16 effSecret = PerturbationLib.perturbedFee(base, PerturbationLib.seed(word, SECRET), SIGMA, MIN_FEE, MAX_FEE);
+            // attacker knows the public word, not the secret
+            if (int256(uint256(effPublic)) - PerturbationLib.eta(word, SIGMA) == int256(uint256(base))) ++leakedPublic;
+            if (int256(uint256(effSecret)) - PerturbationLib.eta(word, SIGMA) == int256(uint256(base))) ++leakedSecret;
+        }
+        assertEq(leakedPublic, N, "public-word design leaks every base fee");
+        assertLt(leakedSecret, N / 10, "secret-seeded design leaks only by chance");
+    }
+
+    // ------------------------------------------------------------------ gas benchmarks (also in forge --gas-report)
+
+    function test_gas_settlementBySize() public {
+        uint256[4] memory sizes = [uint256(1), 8, 32, 64];
+        for (uint256 j; j < sizes.length; ++j) {
+            setUp();
+            _seedLiquidity(1e24, 1e24);
+            uint256 b;
+            for (uint256 i; i < sizes[j]; ++i) {
+                address tr = address(uint160(0xA000 + i)); // distinct traders: cold claimable slots (realistic)
+                _fund(tr, 1e24);
+                vm.prank(tr);
+                (b,) = pool.submitSwap(i % 2 == 0, 1e18, 0);
+            }
+            vm.prank(feeSetter);
+            pool.submitEncryptedOverride(hex"00");
+            _closeAndRandomise(b, 77);
+            uint16 eff = _coordinatorFee(b, 30);
+            bytes memory proof = abi.encode(uint16(30), SECRET);
+            uint256 g = gasleft();
+            pool.settleBatch(b, eff, proof);
+            console2.log("settleBatch gas (distinct traders), swaps =", sizes[j], g - gasleft());
+        }
+    }
+
+    function test_gas_perAction() public {
+        _seedLiquidity(1e24, 1e24);
+        vm.prank(trader);
+        pool.submitSwap(true, 1e18, 0); // opens the batch (first-touch costs excluded below)
+        vm.startPrank(trader);
+        uint256 g = gasleft();
+        pool.submitSwap(true, 1e18, 0);
+        console2.log("submitSwap gas (warm batch)", g - gasleft());
+        bytes memory ct = new bytes(256);
+        g = gasleft();
+        pool.submitEncryptedOverride(ct);
+        console2.log("submitEncryptedOverride gas (256-byte ciphertext)", g - gasleft());
+        vm.stopPrank();
+    }
+}
