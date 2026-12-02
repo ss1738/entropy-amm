@@ -1,0 +1,6 @@
+u1_oneshot               fee 0.4826 valid 20000/20000 rejected 0  gain -7.69964 se 0.01921 z -400.8 per-dev-period -7.69964  (4.0s)
+u8_oneshot               fee 1.1867 valid 20000/20000 rejected 0  gain -6.22219 se 0.02667 z -233.3 per-dev-period -6.22219  (2.8s)
+u9_oneshot               fee 1.2872 valid 20000/20000 rejected 0  gain -4.34098 se 0.03116 z -139.3 per-dev-period -4.34098  (2.7s)
+u10_oneshot              fee 1.3878 valid 20000/20000 rejected 0  gain -2.10891 se 0.02791 z -75.6 per-dev-period -2.10891  (2.8s)
+u12_oneshot              fee 1.5890 valid 20000/20000 rejected 0  gain -0.02815 se 0.00799 z -3.5 per-dev-period -0.02815  (2.8s)
+completed 5 cells, 0 rejected rows, 15.5s

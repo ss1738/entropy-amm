@@ -1,0 +1,15 @@
+1/5
+I tested whether an AMM's own mechanism can stop RL market makers from tacitly colluding on fees. Stylized simulation, tabular Q-learning, pass/fail gates fixed in advance. Most ideas failed.
+https://github.com/ss1738/entropy-amm
+
+2/5
+Noise on public quotes does nothing: agents just read each other's quotes. Batching looked like it worked, but only through the discount rate. At a 0.999 per-block discount, converged learners collude again (Φ = 0.445).
+
+3/5
+Hiding quotes plus noise works until LPs can open their own commitments. They learn to, and collusion returns (Φ = 0.802 in an AMM with LVR and LP exit). Secrecy isn't enough. You need receipt-freeness, as in e-voting.
+
+4/5
+MACI-style encrypted overrides with secret key rotation make disclosure unverifiable. With a 10x longer training horizon, added after the first run failed, 95% of AMM sessions converge and collusion drops to Φ = 0.097.
+
+5/5
+Built in Foundry + Noir/UltraHonk. v2 adds a 2-of-3 threshold committee and costs $0.0019 per swap on Base in 64-swap batches. Unaudited, and the SNARK prover still sees each batch in plaintext (needs a co-SNARK or TEE). Critique welcome.

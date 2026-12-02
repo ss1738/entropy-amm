@@ -1,0 +1,16 @@
+\begin{tabular}{lrr}
+\toprule
+Metric & v1.0.0 (single coordinator) & v2.0.2 (2-of-3 committee) \\
+\midrule
+UltraHonk gates / ACIR opcodes & 15{,}155 / 474 & 40{,}965 / 728 \\
+Public inputs & 47 & 56 \\
+Proof size & 8{,}000 B & 8{,}768 B \\
+Warm proving, median [min, max] & 78 ms [77, 87] & 142 ms [140, 149] \\
+verifyBatch gas$^\dagger$ & 2{,}424{,}386 & 2{,}563{,}958 \\
+settleBatch gas, real proof, 1 / 64 swaps$^\dagger$ & 2{,}493{,}399 / 4{,}112{,}537 & 2{,}635{,}021 / 4{,}255{,}321 \\
+EntropyAMM runtime bytes$^\dagger$ & 14{,}475 & 17{,}640 \\
+\midrule
+Tests: simulation / mpc / Noir / Foundry & 26 / 0 / 12 / 43 & 26 / 9 / 15 / 56 \\
+Tests, total & 81 & 106 \\
+\bottomrule
+\end{tabular}

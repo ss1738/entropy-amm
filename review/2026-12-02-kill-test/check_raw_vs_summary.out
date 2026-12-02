@@ -1,0 +1,27 @@
+rows: 450 {('cartel', 'clean'): 20, ('cartel', 'receipt_free'): 80, ('cartel', 'verifiable'): 80, ('rl', 'clean'): 30, ('rl', 'receipt_free'): 120, ('rl', 'verifiable'): 120}
+
+RL training length / convergence (Q3)
+  clean         s=0.0  n=30 conv=30/30 T median 1.603e+08 min 1.404e+08 max 1.746e+08 Phi 0.869  Phi(conv only) 0.869
+  verifiable    s=0.05 n=30 conv=30/30 T median 1.376e+08 min 8.007e+07 max 1.540e+08 Phi 0.533  Phi(conv only) 0.533
+  receipt_free  s=0.05 n=30 conv=30/30 T median 1.644e+08 min 1.241e+08 max 2.034e+08 Phi 0.147  Phi(conv only) 0.147
+  verifiable    s=0.13 n=30 conv=30/30 T median 1.127e+08 min 8.139e+07 max 1.525e+08 Phi 0.466  Phi(conv only) 0.466
+  receipt_free  s=0.13 n=30 conv=29/30 T median 2.068e+08 min 1.619e+08 max 3.000e+08 Phi 0.103  Phi(conv only) 0.104
+  verifiable    s=0.25 n=30 conv=30/30 T median 1.008e+08 min 7.710e+07 max 1.212e+08 Phi 0.317  Phi(conv only) 0.317
+  receipt_free  s=0.25 n=30 conv=30/30 T median 1.965e+08 min 1.745e+08 max 2.684e+08 Phi 0.069  Phi(conv only) 0.069
+  verifiable    s=0.4  n=30 conv=30/30 T median 8.173e+07 min 6.412e+07 max 1.166e+08 Phi 0.389  Phi(conv only) 0.389
+  receipt_free  s=0.4  n=30 conv=30/30 T median 1.568e+08 min 1.181e+08 max 1.950e+08 Phi 0.219  Phi(conv only) 0.219
+
+summary column: recomputed vs recorded (max |diff|)
+  s=0.05: 12 columns checked, cartel seeds n=20, gain>0 in 10/20 seeds, verdict=AMBIGUOUS
+  s=0.13: 12 columns checked, cartel seeds n=20, gain>0 in 1/20 seeds, verdict=KILLED (monitor sustains collusion)
+  s=0.25: 12 columns checked, cartel seeds n=20, gain>0 in 12/20 seeds, verdict=AMBIGUOUS
+  s=0.4: 12 columns checked, cartel seeds n=20, gain>0 in 10/20 seeds, verdict=AMBIGUOUS
+  worst relative diff over derivable columns: 0.00e+00
+  NOT derivable from raw rows: cartel_gain_max_any, cartel_fee, tau, K, verdict inputs beyond the above
+
+positive-control cartel rows present in raw (summary CSV omits them):
+  clean      s=0.0  n=20 Phi 1.000 gain -0.14017 CI (-0.1409132848504478, -0.13942905806955014)
+  verifiable s=0.05 n=20 Phi 1.000 gain -0.13989 CI (-0.14074087674947078, -0.13904278988695495)
+  verifiable s=0.13 n=20 Phi 1.000 gain -0.14242 CI (-0.14342993133397874, -0.14143985824111022)
+  verifiable s=0.25 n=20 Phi 1.000 gain -0.10911 CI (-0.11015945522187506, -0.10806911432144817)
+  verifiable s=0.4  n=20 Phi 1.000 gain -0.09403 CI (-0.0951439380438612, -0.09294439617060528)

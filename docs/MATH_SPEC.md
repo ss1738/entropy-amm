@@ -80,6 +80,8 @@ regimes are simulated:
 ### 4.2 Design A: stochastic fee jitter
 
 $\tilde f_i = \mathrm{clip}(f_i + \eta_i, 1, 3)$ with $\eta_i \sim \mathcal N(0, \sigma^2)$ i.i.d. per LP per period.
+(The Calvano runs use these bounds. The AMM runs use [0, 3]; see `sim/amm_experiments.py` and `sim/phase26.py`. The
+contract draws $\eta$ from a discrete uniform distribution instead; see section 14.5.)
 Clipping makes $\mathbb E[\eta] \ne 0$ near the bounds. The bounds are 13+ tiers from the grid, so the
 effect is negligible for $\sigma \le 0.2$ [CONJECTURED; measured as part of $\bar\pi$].
 
@@ -498,6 +500,8 @@ CPMM + LVR + LP entry/exit (net retail CS, fees and slippage):
 | C, binary talk | **0.370 [0.364,0.376]** | 1.233 [1.228,1.238] | 7.4e-19 | 0.50 | 0.50 | 0.019 | 0.000 / −0.005 | +0.123 (0.95) | 0.00 |
 | C, full talk | **0.394 [0.391,0.397]** | 1.181 [1.179,1.184] | 6.3e-18 | 0.94 | 0.55 | 0.126 | 0.000 / +0.009 | +0.080 (0.85) | 0.00 |
 
+The `C, verifiable` row ($\Phi$ 0.802) was measured at $\beta$ = 4e-7. Under $\beta$ = 4e-8 the same condition gives 0.466 (section 14.6); the difference is unresolved.
+
 ### 9.2 Findings
 
 1. [MEASURED] **Verifiable disclosure breaks Design C in the AMM too.** $\Phi$ 0.802, with converged learners,
@@ -540,9 +544,9 @@ Controls fixed before running:
 - (a) Nash-centred initialisation: payoff against a rival at the grid Nash fee, instead of against a uniform rival.
 - (b) Message-blind state: messages can still be sent, but the rival's message is excluded from the state,
   so the state space matches no disclosure.
-- (c) 10× horizon: $\beta$ = 4e-8, 3e8 periods.
+- (c) 10× schedule: $\beta$ = 4e-8 and a cap of 3e8 periods (exploration decay and cap changed together).
 
-No disclosure was re-run at the same 10× horizon. The original Phase 2.6 conditions were re-run and
+No disclosure was re-run at the same 10× schedule. The original Phase 2.6 conditions were re-run and
 reproduced exactly. 20 seeds. [MEASURED]
 
 | condition | logit $\Phi$ [95% CI] | conv | logit $W_H$ | AMM $\Phi$ [95% CI] | conv | AMM net CS [p vs clean] |
@@ -560,23 +564,23 @@ fixed through 1e5 periods of mostly random play, so the convergence test fired b
 It is a premature stop, not an equilibrium. (Median periods per condition are in the raw CSVs, column T.)
 
 Findings:
-- [MEASURED] **The Phase 2.6 excess ($\Phi$ 0.26–0.39) was a training-horizon artifact.** With 10× training,
+- [MEASURED] **The Phase 2.6 excess ($\Phi$ 0.26–0.39) disappears under a 10× slower exploration schedule with a 10× longer cap.** The two were changed together, so the cause is not isolated; section 14.6 shows slower exploration lowers $\Phi$ in other conditions too. With the 10× schedule,
   binary talk converges (70% / 95% of sessions) to $\Phi$ 0.082 (logit) and 0.097 (AMM). That is below the 0.20
-  gate, with CIs overlapping no disclosure at the same horizon (0.108 / 0.109).
+  gate, with CIs overlapping no disclosure at the same schedule (0.108 / 0.109).
 - [MEASURED] The message channel stays babble at convergence: send rate 0.51–0.57 regardless of the fee,
   $\hat I(m; a^{\text{true}})$ ≤ 0.076 bits. Secret undercuts trigger no punishment (IRF lag 1 = 0.000).
-- [MEASURED] At the short horizon, state size accounts for part of the excess, but not all of it: the
+- [MEASURED] At the original schedule, state size accounts for part of the excess, but not all of it: the
   message-blind state lowers $\Phi$ from 0.260 to 0.197 (logit) and from 0.370 to 0.266 (AMM).
 - [MEASURED] Net retail surplus in the AMM rises from 0.578 (clean) to 1.452, $p$ = 5e-23, after LP exit.
 
-**Disclosure of the change.** The 10× horizon was introduced after Phase 2.6 failed its gate, at the
+**Disclosure of the change.** The 10× schedule was introduced after Phase 2.6 failed its gate, at the
 directive's request. Under the schedule pre-registered for Phase 2.6, the gate failed. Under converged
 learners, it passes.
 
 ### 9.5 Final status
 
 The literal Phase 2.6 GO condition ($\Phi \le 0.20$ in both environments, plus a welfare gain with $p < 0.01$)
-**is met for converged learners** (10× horizon). It is **not met** at the originally pre-registered horizon.
+**is met for converged learners** (10× slower exploration schedule). It is **not met** at the originally pre-registered schedule.
 Per the Phase 2.6b directive, `contracts/` **remains locked**. Unlocking is a separate decision for the
 project owner.
 
@@ -587,8 +591,14 @@ Open risks a GO would carry:
    out of sample, and it was not run against receipt-free talk.
 3. The AMM is stylised and uncalibrated.
 4. Novelty is unverified against the delayed-monitoring and MACI literatures.
+5. The result concerns tabular learners. It does not show that no cartel strategy is sustainable under the
+   mechanism (section 14).
 
 ## 10. Reference Smart Contract & Gas Benchmarks
+
+Sections 10 to 12 describe and measure the v1.0.0 implementation (single coordinator key). The v2 threshold
+committee, and its circuit, gas and test figures, are in section 13 (13.3, 13.9). The paper's version table
+(`paper/generated/tables/impl_versions.tex`) sets the two side by side.
 
 Status: `contracts/` unlocked by the project owner after 9.4. This is a self-contained Foundry reference
 implementation (`contracts/src/EntropyAMM.sol`, no external AMM dependencies). It is **unaudited and not for
@@ -1205,9 +1215,120 @@ measured.
 
 ### 13.9 Tests [MEASURED]
 
+At v2.0.0:
 - Python simulation: 26.
 - mpc: 8.
 - Noir: 15.
 - Foundry: 55, made up of 24 unit, 6 fuzz × 1,000, 7 invariant × 16,384 calls with 0 reverts, 10 ZK with real
   threshold proofs, and 8 VRF adapter tests.
 - **104 in total, all passing.**
+
+At v2.0.2 (README): mpc 9 and Foundry 56 (9 VRF adapter tests), so **106 in total**. The two additions are the tests
+named in the v2.0.2 notes above, `test_dleq_nonce_bound_to_key_and_transcript` and
+`test_closeBatchRevertsOnVrfOutOfGas`. Re-collected on 2026-12-02 with `pytest --collect-only`: 26 simulation and 9 mpc
+tests. The Noir and Foundry counts were not re-run in that session; they are the README's.
+
+Version comparison (v1.0.0 and v2.0.2 side by side, with which figures were not re-measured at v2.0.2):
+`results/implementation_metrics.json` (v1.0.0) and `results/implementation_metrics_v2.json` (transcribed from 13.3 and
+the README).
+
+## 14. Defense-aware cartel test (v3) and its limits
+
+This section scopes what sections 8 and 9 show. Evidence files: `review/2026-12-02-kill-test/` (historical review)
+and `review/2026-12-02-kill-test/v2/` (corrected harness, `RECORD.md`, per-seed CSVs, run metadata, tests).
+
+### 14.1 The historical run
+
+`sim/kill_test.py` trains matched-budget RL controls (beta 4e-8, T_max 3e8, 30 seeds) and gives the AMM a scripted
+cartel. Both firms post the same fee. Each firm runs a CUSUM likelihood-ratio test on both pools' revealed effective
+fees (one batch late), assuming Gaussian noise, and a crossing triggers K periods of grid Nash by both. The cartel
+(fee, tau, K) is tuned on seeds 0 to 9 and evaluated on seeds 10 to 29. Its recorded outputs
+(`results/kill_test_sprt.csv`, `results/kill_test_summary.csv`) are kept unchanged. At sigma = 0.13 they give a cartel
+Phi of 0.902 and a frozen deviation gain of -0.00715 with a bootstrap interval of [-0.00877, -0.00548], and the script
+labels the run "KILLED (monitor sustains collusion)". That label is the script's rule applied to a restricted
+deviation family. It is a historical output, not an equilibrium result. The recorded rows reproduce the summary
+columns exactly, and a rerun of the sigma = 0.13 cartel reproduces the 20 held-out rows with zero difference.
+
+### 14.2 Corrected diagnostic harness
+
+The first follow-up probe (`review/2026-12-02-kill-test/repro_s013.py`) had three defects, now fixed in
+`review/2026-12-02-kill-test/v2/harness.py` and covered by `v2/test_harness.py` (14 checks):
+
+- Its "Bernoulli" deviation used a deterministic hash of the period. The deviation periods fell at gaps of exactly
+  5, 8 and 13, so they were not independent draws. The new harness uses a separate SplitMix64 stream.
+- It counted H + 1 rewards, and a repetition that started late (because it was in a punishment episode at the end of
+  the burn-in) silently received fewer. The new harness counts exactly H rewards from the selected start.
+- The one-shot probe scored a repetition that never reached its start as zero. The new harness marks it NO_START,
+  excludes it, and reports the count (0 in all runs below).
+
+The original `sim/kill_test.play` draws deviation coin flips from the same stream as market noise, so paired comply
+and deviate runs do not share noise paths. That affects variance only. The new harness keeps the two streams apart.
+Against the corrected runs, every difference above 3 standard errors (up to 21) is in a Bernoulli cell with rho below 1;
+rho = 1, CUSUM-gated and one-shot cells agree within about one standard error.
+
+### 14.3 Corrected measurements (sigma = 0.13, frozen cartel: fee 1.6896, tau 4, K 20)
+
+Discounted gain of firm 0 from deviating, per-decision discount 0.999^4, 6,000 rewards from the start state, paired
+with the comply run on the same seeds. The comply value is about 117. Seeds start at 100,000.
+
+| probe | cells | result |
+|---|---|---|
+| 25 grid deviations (Bernoulli, CUSUM-gated), 4,000 seeds | 25 | all negative, from -1.5 (one tier below, rho 0.1) to -91 |
+| one-shot undercut, 20,000 seeds | 5 | -0.045 (z -5.6) for one tier below, to -8.1 for Nash; -0.028 (z -3.5) from the post-punishment state |
+| punishment episode, firm 0 plays another fee, 8,000 seeds | 18 | one tier above Nash +0.114 (z +96); half a tier above +0.096; a quarter tier above +0.058; all other grid fees negative (whole-episode deviation; a one-period deviation gives +0.008 at that tier) |
+| sub-tier undercut, permanent (rho 1), 20,000 seeds | 4 | 0.05 tier +0.52 (z +41); 0.1 tier +0.93 (z +50); 0.25 tier +1.42 (z +45); 0.5 tier -0.63 (z -13) |
+| sub-tier undercut, one-shot, 20,000 seeds | 4 | +0.003 to +0.013 (z +2.1 to +3.6) |
+
+### 14.4 Interpretation
+
+1. Low collusion among tested learners. Converged tabular Q-learners (N = 2, 30 seeds) under receipt-free overrides
+   reach Phi 0.103 at sigma = 0.13, against 0.869 in the clean market, at the slower exploration schedule (beta 4e-8). This holds for those learners and that schedule only.
+2. Resistance to a restricted deviation family. The scripted profile resists the 25 grid-fee deviations and the grid
+   one-shot undercuts, under long-run average profit and under discounted profit.
+3. Profitable punishment and finer-action deviations. Playing a little above Nash during punishment is profitable,
+   so the punishment is not a best response, and undercuts smaller than a grid tier are profitable because the
+   monitor has almost no power against them. The profile is therefore not an established equilibrium. The
+   punishment result partly reflects the script, which stops monitoring during punishment.
+4. Unresolved. Whether some other cartel strategy (finer monitoring, a credible punishment, history-dependent
+   deviation responses) is an equilibrium of this game has not been tested. No rescue was attempted.
+
+### 14.5 Gaps between the simulation and the contract
+
+- Noise. The simulation, and the cartel's likelihood ratio, use Gaussian noise. The contract draws a discrete
+  uniform integer in [-14, 14] bps (`zk/fee_lib/src/lib.nr`, `eta_index` and `clamp_fee`). Bounded noise lets a
+  monitor treat any fee outside the support as proof of a deviation, with no false alarms. This probably helps a
+  cartel, and it was not simulated. The standard deviation is sqrt(70), about 8.4 bps, against 7.8 bps for
+  sigma = 0.13 at a 30 bps Nash fee.
+- Demand timing. In the simulation, retail demand responds in the same period to the realised noisy fee
+  (`sim/amm_agents.py`, `_step`). In the contract, swaps are escrowed during the batch (`submitSwap`) and the fee is
+  fixed later at `settleBatch`, so a secret undercut cannot attract same-batch flow.
+- Observation lag. The simulation gives decisions fees that are two periods old. In the contract, a batch can settle
+  at the start of the next one, and a late settlement can delay the reveal until the 256-block timeout.
+- Action granularity. The simulation uses a 15-point grid, about 6 bps per tier at the contract's scaling. The
+  contract accepts any integer bps fee, so the sub-tier deviations in 14.3 are available there.
+
+### 14.6 Verifiable disclosure: 0.802 versus 0.466
+
+Section 9.1 reports $\Phi$ = 0.802 for verifiable disclosure in the AMM (20 seeds, $\beta$ = 4e-7, cap 3e7, continuous-fee
+benchmark). The kill-test controls (`results/kill_test_sprt.csv`) give 0.466 at sigma = 0.13 (30 seeds, $\beta$ = 4e-8, cap
+3e8, grid benchmark), and 0.32 to 0.53 across sigma. Evidence collected so far:
+
+- Rerunning the kill-test RL code (`review/2026-12-02-kill-test/v2/verifiable_gap.py`) at $\beta$ = 4e-7 and cap 3e7 gives
+  $\Phi$ = 0.802 on the first 20 seeds under the continuous benchmark (0.794 under the grid benchmark; 0.814 and 0.823 on all
+  30 seeds). So the gap is not a code, seed-count or benchmark-convention artifact.
+- Sessions converged under both schedules (median 1.65e7 periods at $\beta$ = 4e-7, 1.13e8 at 4e-8, both below their caps).
+  The earlier runs were not cut short, so "training horizon" does not describe this gap. Only the exploration decay rate
+  differs among converged runs.
+- Slower exploration lowers $\Phi$ in other conditions as well: no disclosure 0.147 to 0.109 (section 9.4), verifiable
+  0.802 to 0.466; the clean market barely moves (0.886 to 0.869). For receipt-free play at the original schedule, the cap
+  was reached without convergence, so a longer run was needed there.
+
+Unresolved: why slower exploration lowers $\Phi$ under verifiable disclosure, whether the same effect accounts for part of
+the receipt-free improvement in 9.4, and at which schedule the barrier should be quoted. What is stable across the two
+schedules is the ordering: verifiable disclosure stays far above the 0.20 gate and above receipt-free play measured at the
+same schedule (0.466 against 0.103 in the kill-test controls).
+
+### 14.7 What remains unknown
+
+Whether the results change under the contract's uniform noise and timing; whether a different cartel is an equilibrium;
+whether non-tabular or larger-N learners collude; and the cause of the schedule dependence in 14.6.

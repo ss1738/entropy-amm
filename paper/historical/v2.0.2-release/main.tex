@@ -1,0 +1,346 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{definition}{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+% Every empirical number below is a macro generated from results/ by paper/build_figures.py.
+\input{generated/numbers}
+
+\title{The Receipt-Freeness Barrier:\\Breaking Algorithmic Collusion in Automated Market Makers}
+\author{Satyawan Singh}
+\date{Preprint draft, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Reinforcement-learning market makers that compete on fees learn to sustain supra-competitive prices without communicating. We ask whether an automated market maker (AMM) can be designed so that this tacit collusion fails, and we pre-register quantitative gates and test every candidate against them before building anything. Execution noise added to public quotes does not break collusion, because agents can still read each other's quotes. Randomising order routing raises the competitive fee and harms traders. Batched clearing appears to work, but only because it lowers the per-decision discount factor: at a realistic per-block discount ($\gamma_{\mathrm{block}}=0.999$) converged learners re-collude ($\Phi=\nBatchSlowPhi$). Hiding quotes and adding noise does suppress collusion, but it hits what we call the \emph{receipt-freeness barrier}: when liquidity providers may voluntarily open their own quote commitments, they learn to do so, and collusion returns ($\Phi=\nLogitVerifPhi$ in a logit pricing game and $\Phi=\nAmmVerifPhi$ in a constant-product AMM with loss-versus-rebalancing and endogenous liquidity). Making disclosure unverifiable, through MACI-style encrypted overrides with secret key rotation, removes the barrier, but only with a 10$\times$ longer training horizon added after the pre-registered horizon failed the gate. With it, \nLogitLongConv\% of logit and \nAmmLongConv\% of AMM sessions converge, the own-game collusion index falls to $\Phi=\nLogitLongPhi$ and $\Phi=\nAmmLongPhi$, messages carry at most $\nLongMIMax$ bits about the executed fee, and net retail surplus in the AMM rises from $\nAmmCleanCS$ to $\nAmmLongCS$ (exact Mann-Whitney $p=\nAmmLongPMW$, complete separation). We implement the mechanism as a Foundry reference contract with a Noir/UltraHonk circuit (\nGates{} gates, $\approx\nProveMs$\,ms proving, $\nVerifyGas$M verification gas) that binds the coordinator to the fee setter's actual encrypted messages. The remaining trust assumption is coordinator privacy.
+\end{abstract}
+
+% =====================================================================================================
+\section{Introduction}
+
+Q-learning agents that repeatedly set prices in a differentiated-products market converge to supra-competitive prices and enforce them with punishments, without any communication \citep{calvano2020}. The same behaviour survives imperfect monitoring \citep{calvano2021}, and it appears in models of AI-powered trading \citep{dou2025} and of algorithmic market making in securities markets \citep{colliard2022}. Recent multi-agent reinforcement learning work on market making shows that the outcome depends on agents' incentives and environment design \citep{wang2025marl}, and \citet{abada2023} show that some apparently collusive outcomes reflect learning dynamics rather than strategic punishment. On-chain AMMs are a natural setting for this concern: fee setting is increasingly delegated to programs, and every quote is public state.
+
+This paper asks a design question: \emph{can the AMM mechanism itself make tacit collusion fail, while leaving retail traders better off?} We treat the question as a falsification exercise. Before running any experiment we fixed quantitative gates (Section~\ref{sec:method}): the deterministic market must produce collusion with punishment, a candidate must reduce a collusion index to at most $0.20$, and retail welfare must rise significantly. We did not write contract code until a design passed. Most designs failed, and the reasons they failed are the main findings.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item A measurement point (Section~\ref{sec:phi}): under noise, a collusion index computed from realised profit, or against the unperturbed game's equilibria, mis-reports collusion. We use an \emph{own-game} index $\Phi$ computed from posted fees against the Nash and monopoly fees of the perturbed game itself.
+\item Three negative results (Section~\ref{sec:fail}): public-quote execution noise does not break collusion; routing randomness harms traders; and batching alone is a discount-rate artifact.
+\item The \emph{receipt-freeness barrier} (Section~\ref{sec:barrier}): hidden quotes plus noise suppress collusion, but liquidity providers learn to voluntarily open their commitments, which restores collusion in both a logit benchmark and a constant-product AMM. A commitment can always be opened by its creator, so hiding alone cannot stop this.
+\item A design that removes the barrier (Section~\ref{sec:fix}): encrypted, unverifiable overrides with secret key rotation, following receipt-free voting \citep{benaloh1994} and MACI \citep{buterin2019maci}, combined with coordinator-seeded noise. With converged learners, collusion falls below the gate in both environments and retail surplus rises.
+\item A reference implementation (Section~\ref{sec:impl}): a Solidity AMM with a Noir circuit \citep{noir} proved with Barretenberg UltraHonk \citep{barretenberg}, in which the coordinator cannot choose the fee. We also report a leak we found in the obvious design (public VRF noise reveals the base fee) and a liquidity-sniping fix.
+\end{enumerate}
+
+\paragraph{Relation to imperfect monitoring.} \citet{calvano2021} already suggest that suppressing information about rivals' prices is a possible remedy, and \citet{greenporter1984} and \citet{abreu1991} show how noisy or delayed monitoring affects collusion. Our results are consistent with that literature: noise and delay help, but patient learners still collude unless the monitoring channel is closed. What we add is the observation that on-chain, the agents themselves can reopen the channel by disclosing, and that closing it requires receipt-freeness rather than secrecy. We have not exhaustively surveyed the mechanism-design literature, and Section~\ref{sec:validity} lists this as a limitation.
+
+% =====================================================================================================
+\section{Model and Equilibria}\label{sec:model}
+
+\subsection{Logit fee competition (Calvano benchmark)}
+Two liquidity providers (LPs) post fees $f_i$ on a grid. Retail flow follows a multinomial logit with an outside option,
+\begin{equation}
+q_i(f) = \frac{e^{(a-f_i)/\mu}}{\sum_j e^{(a-f_j)/\mu} + e^{a_0/\mu}},\qquad \pi_i = (f_i - c)\,q_i,
+\end{equation}
+with $a=2$, $a_0=0$, $c=1$, $\mu=0.25$ \citep{calvano2020}. Here $c$ is a per-unit cost of providing liquidity. This is a relabelled price game, not a microstructure model. Retail welfare is $W_H=\sum_i q_i(a-f_i)$. The symmetric Bertrand-Nash fee solves $f-c=\mu/(1-q_i)$. The joint-monopoly fee has the closed form
+\begin{equation}
+p^M = c + \mu\bigl(1 + W_0(N e^{(a-c-a_0)/\mu-1})\bigr),
+\end{equation}
+where $W_0$ is the Lambert function. We solve both analytically and with an independent asymmetric Newton solver; they agree to machine precision, giving $p^N=\nNashFee$ and $p^M=\nMonFee$, which match the published values.
+
+\subsection{Constant-product AMM with LVR and LP entry and exit}
+Two constant-product pools ($x\cdot y=k$) with depth $L_i$ compete for a unit mass of retail traders of size $s$. A trade pays average price impact $s/L_i$, so trader utility is $u_i = a - f_i - s/L_i$, and pools are chosen by logit. Arbitrageurs impose loss-versus-rebalancing \citep{milionis2022lvr}, reduced by fees, of $\ell L_i/(1+f_i/\zeta)$. Passive liquidity supply responds to the realised return $r_i$:
+\begin{equation}
+L_i^{*} = L_0\, e^{\kappa (r_i - r_0)},
+\end{equation}
+so liquidity exits when returns fall below the outside option $r_0$, which raises slippage. Fee setters earn excess profit $(r_i - r_0)L_i$ at the steady state. Net retail surplus is the logit surplus over $a - f - s/L$, so fees and slippage both count. Price impact $s/L_i$ is a first-order approximation to the constant-product curve. In the learning environment liquidity does not jump to $L_i^{*}$: it moves toward it at rate \nAmmLiqRate{} per period and is clipped to $[L_{\min}, L_{\max}] = [\nAmmLmin, \nAmmLmax]$, so per-period rewards use the current depth, while the equilibrium benchmarks and $\Phi$ use static steady states. The model is stylised and uncalibrated. Its Nash fee is $\nAmmNashFee$ and its monopoly fee is $\nAmmMonFee$; two independent solvers agree to $2.5\times 10^{-8}$.
+
+\subsection{Learning agents}
+Agents are tabular Q-learners \citep{watkins1992} with the parameters of \citet{calvano2020}: learning rate $0.15$, exploration $e^{-\beta t}$ with $\beta=4\times10^{-6}$, and a memory-one state (own last fee, observed rival fee). A session converges when greedy policies are unchanged for $10^5$ periods. Every cell uses \nDesignSeeds{} seeds, and we report 95\% bootstrap confidence intervals over seeds.
+
+\subsection{The own-game collusion index}\label{sec:phi}
+\begin{definition}
+For a perturbed game $G_\sigma$ with grid Nash fee $p^N_\sigma$ (the lowest, if there are several) and symmetric monopoly fee $p^M_\sigma$, the own-game index of mean posted fee $\bar p$ is $\Phi = (\bar p - p^N_\sigma)/(p^M_\sigma - p^N_\sigma)$.
+\end{definition}
+The usual index $\Delta = (\bar\pi - \pi^N)/(\pi^M - \pi^N)$ \citep{calvano2020} is misleading under noise in two ways. First, noise destroys profit whether or not agents collude: with public quotes and fee jitter $\sigma=0.4$, $\Delta_{\mathrm{real}}=\nApubFourDeltaReal$, while agents still post near-cartel fees and still respond to each other (MI $\nApubFourMI$ bits). Second, noise changes the game. Jitter makes demand less sensitive to the posted fee, which raises the competitive fee, so posted fees above the unperturbed Nash fee need not be collusive. $\Phi$ corrects both. For the logit game we use the lowest grid Nash fee of the perturbed game, which makes $\Phi$ conservative. For the AMM, the reported $\Phi$ uses the unperturbed continuous Nash and monopoly fees (\nAmmContNash{} and \nAmmContMon) rather than the grid values the definition calls for (\nAmmGridNash{} and \nAmmGridMon, which the jitter $\sigma=0.13$ does not move under a steady-state approximation). Under the definition the AMM values reported below change slightly (\nAmmVerifPhi{} becomes \nAmmVerifPhiGrid, \nAmmLongPhi{} becomes \nAmmLongPhiGrid, \nAmmNoneLongPhi{} becomes \nAmmNoneLongPhiGrid), so the AMM index is not conservative, but no gate decision changes. We adopted $\Phi$ after the first sweep revealed these confounds (Section~\ref{sec:validity}).
+
+% =====================================================================================================
+\section{Pre-registered Protocol}\label{sec:method}
+Gates were fixed before experiments:
+\begin{itemize}
+\item \textbf{Gate 1}: analytical and numerical equilibria agree to $10^{-9}$.
+\item \textbf{Gate 2A}: the deterministic market shows collusion ($\Delta\ge0.60$) with punishment of a forced one-period defection.
+\item \textbf{Gate 2B}: a design reaches collusion $\le 0.20$ and raises retail welfare with one-sided Welch $p<0.01$.
+\item \textbf{Gate 2C}: the design holds against adaptive agents.
+\end{itemize}
+Gate 1 passed. Gate 2A passed: $\Delta_{\mathrm{real}}=\nBaseDeltaReal$ $\nBaseDeltaRealCI$, and the rival cut its fee after a forced defection in \nBasePunishFrac{} seeds (mean change $\nBaseIRF$). Mutual information between a randomly probed action and the rival's next action, and impulse responses, diagnose whether low collusion reflects broken monitoring or merely noisy profit.
+
+% =====================================================================================================
+\section{Why Naive On-Chain Defenses Fail}\label{sec:fail}
+
+We tested three perturbation designs (Table~\ref{tab:designs}, Figure~\ref{fig:designs}):
+\begin{itemize}
+\item \textbf{A}: zero-mean fee jitter $\tilde f_i = \mathrm{clip}(f_i + \eta_i)$, with quotes either public or hidden.
+\item \textbf{B}: Boltzmann routing at temperature $\tau$, optionally with sampled orders.
+\item \textbf{C}: hidden quotes revealed one period late, optionally batched over 4 blocks and jittered.
+\end{itemize}
+
+\begin{proposition}[Public quotes defeat execution noise]
+If posted fees are public state, an agent can condition on its rival's exact action whatever noise is applied at execution. Execution noise can then only make rewards noisier and change the payoff function; it cannot reduce the information agents have about each other's actions.
+\end{proposition}
+\noindent Consistent with this, public-quote jitter leaves $\Phi=\nApubOnePhi$ at $\sigma=0.1$, against $\nBasePhi$ in the baseline.
+
+\begin{proposition}[Routing temperature is demand elasticity]
+Routing $p_i\propto e^{-f_i/\tau}$ with an outside option is exactly logit demand with $\mu=\tau$. Raising $\tau$ softens competition and raises the Nash fee.
+\end{proposition}
+\noindent Measured: welfare falls to $W_H=\nBtauHalfWH$ at $\tau=0.5$ and $\nBtauOneWH$ at $\tau=1$, against $\nBaseWH$ in the baseline. Lowering $\tau$ to $0.1$ raises welfare ($W_H=\nBtauTenthWH$) but leaves $\Phi=\nBtauTenthPhi$.
+
+\begin{table}[t]
+\centering\small
+\caption{Phase 2 designs (logit game, $\gamma=0.95$, \nDesignSeeds{} seeds). $\Phi$: own-game index on posted fees. $W_H$: retail welfare (Nash $\nNashWH$). Generated from \texttt{results/sweep\_raw.csv}.}\label{tab:designs}
+\input{generated/tables/designs}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_designs.pdf}
+\caption{Phase 2 designs. Left: own-game collusion index $\Phi$; dashed line, the $0.20$ gate. Right: retail welfare; dotted line, the Nash level. Bars are 95\% bootstrap CIs over seeds. The $\tau=1.0$ point lies at $\Phi=-0.95$, because its own Nash fee rises above the posted fees.}\label{fig:designs}
+\end{figure}
+
+\paragraph{Batching is a discount-rate artifact.}
+Design C passed Gate 2B at $\gamma=0.95$. But batching 4 blocks per decision acts through the per-decision discount $\gamma_{\mathrm{block}}^4$, and a 5\% per-block discount has no economic basis. Table~\ref{tab:ablation} and Figure~\ref{fig:ablation} cross visibility (public or hidden) with timing (no delay, one-period delay, or 4-block batch), noise ($\sigma\in\{0,0.05\}$) and $\gamma_{\mathrm{block}}\in\{0.95, 0.99, 0.999\}$. Unconverged cells at $\gamma=0.999$ were re-run with 10$\times$ slower exploration.
+\begin{itemize}
+\item Hidden quotes with batching and no noise give $\Phi=\nBatchFastPhi$ at $\gamma=0.95$ but $\Phi=\nBatchSlowPhi$ $\nBatchSlowPhiCI$ at $0.999$. Those runs converged in \nBatchSlowConv{} seeds, and defecting cost the deviator $\nBatchSlowDevGain$, so punishment is in force.
+\item Delay alone also fails ($\Phi=\nDelaySlowPhi$), as do public batching with noise ($\nPubBatchSlowPhi$) and, above all, the clean market.
+\item Only hidden quotes, batching and noise \emph{together} stay below the gate: $\Phi=\nWinnerSlowPhi$ $\nWinnerSlowPhiCI$, with no enforced cartel (mean deviation gain $+\nWinnerSlowDevGain$).
+\end{itemize}
+At realistic patience, then, noise is necessary, not decorative. This reverses the attribution we would have drawn at $\gamma=0.95$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/fig_ablation.pdf}
+\caption{Ablation of visibility, timing, noise and per-block discount ($\Phi$, mean of \nDesignSeeds{} seeds). With $\sigma=0$, hidden and public coincide, since the realised fee equals the posted fee. The last column re-runs the patient case with 10$\times$ slower exploration. Values and CIs are in Table~\ref{tab:ablation}.}\label{fig:ablation}
+\end{figure}
+
+% =====================================================================================================
+\section{The Receipt-Freeness Barrier}\label{sec:barrier}
+
+Hiding quotes is implemented with a commitment $c=H(f\,\|\,r)$. A commitment is \emph{hiding} against others, but its creator can always open it by publishing $(f,r)$, and anyone can verify the opening. Disclosure is therefore a unilateral action, not communication between LPs.
+
+\begin{proposition}[Disclosure is individually rational for colluders]
+If the continuation value of being observed to comply exceeds the competitive value, an LP prefers to open its commitment, and doing so restores the public-quote observation structure, under which collusion is sustained.
+\end{proposition}
+
+We gave each LP a learned disclosure bit. In the only cell that survived $\gamma=0.999$, LPs learned to disclose in \nLearnedDiscloseRate\% of periods, restoring $\Phi=\nLearnedDisclosePhi$ and raising their profit by \nLearnedDiscloseProfitGain\%.
+
+Under the common slow schedule of Section~\ref{sec:fix}, verifiable disclosure restores $\Phi=\nLogitVerifPhi$ in the logit game (disclosure rate \nLogitVerifRate\%) and $\Phi=\nAmmVerifPhi$ in the AMM (\nAmmVerifRate\%). In both cases learners converge and punish (Table~\ref{tab:barrier}, Figure~\ref{fig:barrier}). We call this the \emph{receipt-freeness barrier}: any design that relies on LPs \emph{not knowing} each other's actions fails if LPs can \emph{prove} their own actions. The problem is the vote-buying problem of e-voting, where secrecy is insufficient and \emph{receipt-freeness} is required \citep{benaloh1994}.
+
+% =====================================================================================================
+\section{Breaking the Barrier: Receipt-Free Stochastic Batching}\label{sec:fix}
+
+\subsection{Mechanism}
+Each 4-block batch proceeds as follows:
+\begin{enumerate}
+\item \textbf{Public quote.} The fee setter posts a plaintext quote, which is the batch's starting base fee.
+\item \textbf{Encrypted overrides.} Anyone may append ciphertexts to the batch queue. Only messages signed by the fee setter's \emph{current} key take effect, in order, and the last valid one wins.
+   \begin{itemize}
+   \item A \textsc{FeeOverride} message replaces the base fee.
+   \item A \textsc{KeyRotate} message replaces the signing key, after which messages signed with the old key are silently ignored. This follows MACI \citep{buterin2019maci}.
+   \end{itemize}
+   A coerced or colluding LP can show a rival a validly signed message, but cannot prove that it was not later overridden or that its key was not secretly rotated. Disclosure becomes cheap talk.
+\item \textbf{Cross-batch key state.} The active key is carried between batches as a commitment $\mathrm{poseidon2}(pk, \mathrm{salt})$, re-salted at every settlement with a coordinator-derived salt. Observers cannot tell whether a rotation occurred, and a rotation stays in force in later batches.
+\item \textbf{Hidden noise.} The executed fee is $\mathrm{clamp}(b+\eta)$, where $\eta$ is uniform on $[-\sigma,\sigma]$ and derived from the VRF word, the coordinator's secret key and the batch id. Only the perturbed fee becomes public, after the batch.
+\end{enumerate}
+
+\subsection{Learning results and convergence control}
+We modelled overrides as a message component $m_t$ chosen jointly with the executed fee, and made it unverifiable: rivals see $m_t$ but can check the executed fee only through the delayed, noisy channel.
+
+At the original horizon, receipt-free talk removed enforcement, but $\Phi$ stayed above the gate ($\nLogitBinaryPhi$ logit, $\nAmmBinaryPhi$ AMM) with zero convergence. We therefore ran controls (Table~\ref{tab:barrier}, Figure~\ref{fig:barrier}):
+\begin{itemize}
+\item a message-blind state, which reduced but did not remove the excess ($\nLogitBlindPhi$ and $\nAmmBlindPhi$);
+\item a 10$\times$ training horizon, which removed it. Receipt-free talk converges in \nLogitLongConv\% (logit) and \nAmmLongConv\% (AMM) of sessions to $\Phi=\nLogitLongPhi$ $\nLogitLongPhiCI$ and $\Phi=\nAmmLongPhi$ $\nAmmLongPhiCI$. The CIs overlap no disclosure at the same horizon ($\nLogitNoneLongPhi$ and $\nAmmNoneLongPhi$).
+\end{itemize}
+Messages are babble at convergence: claims are sent in about half of periods whatever the executed fee, and $\hat I(m;a)\le\nLongMIMax$ bits. Net retail surplus in the AMM rises from $\nAmmCleanCS$ in the clean market to $\nAmmLongCS$: every receipt-free seed exceeds every clean-market seed (one-sided exact Mann-Whitney $p=\nAmmLongPMW$).
+
+In the AMM's no-disclosure configuration at the same noise level, this gain survives \nAmmExitPct\% liquidity exit: mean depth falls from \nAmmCleanL{} to \nAmmWinL, and slippage rises from \nAmmCleanSlip{} to \nAmmWinSlip, but fee savings dominate (Table~\ref{tab:amm}, Figure~\ref{fig:amm}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_barrier.pdf}
+\caption{The receipt-freeness barrier at $\gamma_{\mathrm{block}}=0.999$, slow schedule. C: hidden quotes, 4-block batch, noise. Verifiable disclosure (orange) restores collusion. Receipt-free overrides (RF) do not, once learners converge (10$\times$ training). Error bars: 95\% CIs; dashed line: the $0.20$ gate.}\label{fig:barrier}
+\end{figure}
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Disclosure regimes and convergence controls ($\gamma_{\mathrm{block}}=0.999$, \nDesignSeeds{} seeds). $\hat I(m;a)$: mutual information between message and executed fee (bits). Generated from \texttt{results/phase26*\_summary.csv}.}\label{tab:barrier}
+\resizebox{\linewidth}{!}{\input{generated/tables/barrier}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_amm.pdf}
+\caption{Constant-product AMM with LVR and LP entry/exit (no disclosure). C collapses collusion at both discount rates when noise is large enough. Net retail surplus rises despite lower depth.}\label{fig:amm}
+\end{figure}
+
+% =====================================================================================================
+\section{Cryptographic and Smart-Contract Implementation}\label{sec:impl}
+
+\begin{figure}[t]
+\centering
+\resizebox{0.97\linewidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize,
+  box/.style={draw=black!55, rounded corners=2pt, align=center, inner sep=3pt, text width=29mm,
+              minimum height=10mm, fill=white},
+  off/.style={box, fill=black!6, dashed, text width=33mm},
+  note/.style={box, draw=black!35, text width=36mm},
+  arr/.style={-{Stealth[length=2mm]}, black!70}]
+% row 1: on-chain inputs during the batch
+\node[box] (open) at (0,0) {Batch $b$ opens\\(aligned 4-block window)};
+\node[box, text width=37mm] (sub) at (4.2,0) {\texttt{submitSwap}\\\texttt{submitPublicQuote}\\\texttt{submitEncryptedOverride}\\(keccak per slot, 4 slots)};
+\node[box] (close) at (8.2,0) {\texttt{closeBatch}\\requests VRF};
+\node[box] (vrf) at (11.9,0) {\texttt{fulfillRandomness}\\VRF word $w_b$};
+% row 2: settlement
+\node[box] (fb) at (0,-2.9) {\texttt{fallbackSettle}\\after 256 blocks:\\refund every swap};
+\node[box] (settle) at (5.2,-2.9) {\texttt{settleBatch}\\verify proof (47 inputs),\\update \texttt{keyState},\\clear swaps at one fee};
+\node[off] (coord) at (11.5,-2.9) {Coordinator (TEE/MPC)\\decrypts queue with $sk_c$,\\checks signatures, applies\\rotations, derives $\eta$,\\proves (UltraHonk)};
+% row 3: payouts and the liquidity rule
+\node[box] (claim) at (2.6,-5.3) {\texttt{claim}\\(pull payments)};
+\node[note] (lp) at (8.6,-5.3) {\texttt{addLiquidity} while a batch is\\unsettled $\Rightarrow$ pending deposit,\\earns no fees from that batch};
+\draw[arr] (open) -- (sub);
+\draw[arr] (sub) -- (close);
+\draw[arr] (close) -- (vrf);
+\draw[arr] (vrf) -- (coord);
+\draw[arr] (coord) -- node[below, align=center, font=\tiny]{$f^{\mathrm{eff}}$, key state,\\proof $\pi$} (settle);
+\draw[arr] (settle) -- (claim);
+\draw[arr, dashed] (fb) -- (claim);
+\draw[arr, dashed] (close.south) -- ++(0,-0.75) -| (fb.north);
+\node[font=\tiny, text=black!60, anchor=north] at (4.2,-1.35) {if VRF or coordinator is offline};
+\end{tikzpicture}}
+\caption{Lifecycle of a 4-block batch in \texttt{EntropyAMM}. Shaded: off-chain. Dashed arrow: liveness path if the VRF or the coordinator fails.}\label{fig:arch}
+\end{figure}
+
+\paragraph{Architecture.} \texttt{EntropyAMM} is a self-contained constant-product pool (Figure~\ref{fig:arch}). It has one strategic fee setter per pool, permissionless passive liquidity, and 4-block batches cleared at a single fee. Outputs and refunds are credited and later claimed (pull payments), so a reverting token transfer cannot block settlement. A timeout refunds every queued swap if the VRF or the coordinator fails.
+
+\paragraph{The public-VRF leak.} The obvious design derives $\eta$ deterministically from the public VRF word. Then anyone can compute $\eta$ and recover the base fee as $f^{\mathrm{eff}}-\eta$. A test recovers \nLeakTrials{} out of \nLeakTrials{} base fees. That design is exactly the noise-free variant that re-colludes at $\gamma=0.999$ ($\Phi=\nBatchSlowPhi$). Seeding $\eta$ with a committed coordinator secret, and proving the derivation in zero knowledge, closes the leak.
+
+\paragraph{Circuit.} The Noir \nNargoVersion{} circuit \citep{noir} proves, keeping $sk_c$ and the fee setter's active key private, that:
+\begin{enumerate}
+\item $sk_c\cdot G$ equals the pool's Grumpkin public key;
+\item the starting key matches the committed key state;
+\item each of the 4 ciphertext slots, decrypted by Grumpkin ECDH with a Poseidon2 keystream, is applied only if it is Schnorr-signed (Poseidon2 challenge) by the current key, belongs to this batch, and carries an in-range fee; anything else is silently ignored;
+\item the next key-state commitment is correct;
+\item the effective fee equals $\mathrm{clamp}(b+\eta)$.
+\end{enumerate}
+Off-curve or empty ciphertexts are flagged, not fatal, so no submitter can make the proof unsatisfiable. The ciphertexts are public inputs, bound on-chain by one keccak hash per slot. This avoids Poseidon2 in Solidity and Keccak in the circuit.
+
+Measured results (Table~\ref{tab:impl}, Figure~\ref{fig:gates}): the circuit has \nGates{} UltraHonk gates and \nAcir{} ACIR opcodes. Proofs are \nProofBytes{} bytes and take \nProveMs\,ms to generate warm (median of \nProveRuns{} runs; range \nProveMsMin--\nProveMsMax\,ms; Barretenberg \nBbVersion{} \citep{barretenberg}). Verification costs \nVerifyGasExact{} gas, and settlement costs $\nSettleOneGas$M gas for 1 swap and $\nSettleMaxGas$M for a full 64-swap batch. The generated verifier's runtime is \nHonkBytes{} bytes, under the EIP-170 limit. Gates grow linearly, at about \nGatesPerSlot{} per override slot. On the fixtures, a coordinator that ignores a valid override and claims the public quote cannot produce a witness, and the honest proof verifies for exactly one of the 200 possible fees.
+
+\paragraph{JIT liquidity.} Liquidity added while a batch is unsettled becomes a pending deposit, held outside the reserves, and is activated only after that batch settles. A regression test shows that an LP depositing just before settlement earns zero fees, while the incumbent earns all of them apart from the locked minimum liquidity.
+
+\paragraph{Verification.} Table~\ref{tab:tests} lists the suites. Invariants are checked over \nInvRuns{} runs and \nInvCalls{} calls each, with \nInvReverts{} reverts: solvency (balances cover reserves, escrow, unclaimed amounts and pending deposits), escrow and pending accounting, constant product non-decreasing in settlement, in-order settlement, and share backing.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.5\linewidth]{figures/fig_gates.pdf}
+\caption{Circuit size versus override-queue capacity (measured by recompiling the circuit).}\label{fig:gates}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\begin{minipage}[t]{0.6\linewidth}\centering
+\caption{Implementation measurements, generated from \texttt{implementation\_metrics.json}.}\label{tab:impl}
+\resizebox{\linewidth}{!}{\input{generated/tables/impl}}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.37\linewidth}\centering
+\caption{Test suites, all passing.}\label{tab:tests}
+\resizebox{\linewidth}{!}{\input{generated/tables/tests}}
+\end{minipage}
+\end{table}
+
+% =====================================================================================================
+\section{Threats to Validity and Open Limitations}\label{sec:validity}
+
+\paragraph{Post-hoc changes.} Four analysis choices were made after seeing data, and we flag each one:
+\begin{enumerate}
+\item The own-game index $\Phi$ replaced the pre-registered profit index after the first sweep exposed the confounds of Section~\ref{sec:phi}. $\Phi$ is stricter in the cases that mattered.
+\item The mutual-information lag was corrected for delayed reveal.
+\item Slow learners were introduced at $\gamma=0.999$ after observing non-convergence.
+\item Most importantly, the 10$\times$ horizon that brings receipt-free talk below the gate was added \emph{after} the Phase 2.6 gate failed at the pre-registered horizon. The gate passes for converged learners and fails at the original horizon; both statements are true.
+\end{enumerate}
+One short-horizon control, a Nash-centred initialisation in the logit game, met the convergence criterion while exploration was still about 80\%, and we excluded it as an artifact.
+
+\paragraph{Adversaries.} Only tabular learners with two agents were studied. A belief-filtering adversary tuned to collude in the clean market reached $\Phi=\nStrongTunePhi$ on tuning seeds but only $\nStrongEvalPhi$ $\nStrongEvalPhiCI$ on held-out seeds, below the target of $0.75$. It was not tested against receipt-free overrides. Deep RL agents, larger $N$ and explicit coordination devices remain open questions.
+
+\paragraph{Model.} The logit game is a relabelled price game. The AMM is stylised: first-order price impact, a reduced-form LVR, an exponential liquidity supply and uncalibrated parameters. The AMM noise level ($\sigma=0.13$) was chosen to match the logit noise in fee-tier units; $\sigma=0.05$ did not reach the gate there.
+
+\paragraph{Statistics.} Confidence intervals are percentile bootstrap intervals over \nDesignSeeds{} seeds, which can under-cover at this sample size. P-values are one-sided and are not corrected for multiple comparisons across the many configurations we ran. The decisive welfare comparisons reach the exact Mann-Whitney floor, so a Bonferroni correction over every configuration in this study would not move them above $0.01$.
+
+\paragraph{Trust and deployment.} The coordinator remains trusted for \emph{privacy}. Whoever holds $sk_c$ can decrypt overrides and compute $\eta$, which reopens the monitoring channel. MACI makes the same assumption \citep{buterin2019maci}. Production use needs a TEE or a threshold-MPC committee. The coordinator cannot settle incorrectly, but it can refuse to settle, in which case funds are refunded after the timeout.
+
+Further limitations:
+\begin{itemize}
+\item The 4-slot queue can be exhausted by a rival, which forces settlement at the public quote; a submission fee or recursive proofs would be needed.
+\item Override senders are visible on-chain, so relayers are needed.
+\item The contract cannot check the fee setter's key registration against the Poseidon2 commitment.
+\item The VRF is a mock, and the code is unaudited.
+\item Our literature search was limited; the delayed-monitoring effects we observe resemble known results \citep{greenporter1984,abreu1991,calvano2021}.
+\end{itemize}
+
+% =====================================================================================================
+\section{Conclusion and Reproducibility}
+On-chain, secrecy alone does not defeat algorithmic collusion, because agents can disclose. A mechanism must make disclosure \emph{unverifiable}. Combining receipt-free overrides with hidden, coordinator-seeded noise keeps converged learners near competitive fees in both environments we studied, and the construction can be implemented with a practical zero-knowledge circuit.
+
+Every number in this paper is generated from the repository: \nTestsTotal{} tests (\nTestsPython{} Python, \nTestsNoir{} Noir, \nTestsFoundry{} Foundry) pass. To reproduce:
+{\footnotesize
+\begin{verbatim}
+.venv/bin/python -m pytest sim/tests          # simulations, equilibria
+.venv/bin/python -m sim.experiments sweep     # and: adversarial, ablation, ablation_slow
+.venv/bin/python -m sim.strong_adversary
+.venv/bin/python -m sim.amm_experiments
+.venv/bin/python -m sim.phase26 all
+.venv/bin/python -m sim.phase26 controls
+cd zk && nargo test --workspace && ./gen_fixtures.py && cd ..
+cd contracts && forge test && cd ..
+.venv/bin/python paper/collect_impl_metrics.py
+.venv/bin/python paper/build_figures.py
+cd paper && latexmk -pdf main.tex
+\end{verbatim}
+}
+
+\paragraph{AI assistance.} The simulation code, circuit, contracts and drafting of this paper were developed with substantial assistance from an AI coding assistant. The author directed the research and is responsible for its content. Every reported number is generated by scripts in the accompanying repository.
+
+\appendix
+\section{Additional Tables}
+
+\begin{table}[ht]
+\centering\small
+\caption{Ablation $\Phi$ by cell and per-block discount (mean; slow column with 95\% CI). Generated from \texttt{results/ablation\_summary.csv} and \texttt{results/ablation\_slow\_summary.csv}.}\label{tab:ablation}
+\input{generated/tables/ablation}
+\end{table}
+
+\begin{table}[ht]
+\centering\small
+\caption{AMM cells (no disclosure). Generated from \texttt{results/amm\_summary.csv}.}\label{tab:amm}
+\input{generated/tables/amm}
+\end{table}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}

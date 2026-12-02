@@ -1,0 +1,2 @@
+one-shot u=idx12 (1.5890) start=first-coop: n=100000 discounted gain -0.05826 se 0.00381 z -15.31  frac>0 0.978  (13.5s)
+one-shot u=idx12 (1.5890) start=after-punishment: n=100000 discounted gain -0.03381 se 0.00364 z -9.29  frac>0 0.980  (12.9s)

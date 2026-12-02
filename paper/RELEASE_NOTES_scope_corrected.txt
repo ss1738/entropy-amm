@@ -1,0 +1,37 @@
+RELEASE NOTES: scope-corrected paper (local commit only after v2.0.2; NOT pushed, tagged, uploaded or published)
+
+The historical v2.0.2 release is unchanged and preserved in paper/historical/v2.0.2-release/ (SHA256SUMS there).
+Do not mix the two sets of hashes.
+
+TITLE
+The Receipt-Freeness Barrier: Disrupting Learned Collusion in Automated Market Makers
+
+ABSTRACT (macro-expanded from paper/main.tex with paper/generated/numbers.tex; 1916 characters, arXiv limit 1,920)
+Reinforcement-learning market makers that compete on fees learn to sustain supra-competitive prices without communicating. We ask whether an automated market maker (AMM) can be designed so that tabular Q-learners do not learn this tacit collusion, and we pre-register quantitative gates and test every candidate before building. Execution noise added to public quotes does not break collusion, because agents can still read each other's quotes. Randomising order routing raises the competitive fee and harms traders. Batched clearing appears to work, but only because it lowers the per-decision discount factor: at a realistic per-block discount ($\gamma_{block}=0.999$) converged learners re-collude ($\Phi=0.445$). Hiding quotes and adding noise does suppress collusion, but it hits what we call the receipt-freeness barrier: when liquidity providers may voluntarily open their own quote commitments, they learn to do so, and collusion returns ($\Phi=0.796$ in a logit pricing game and $\Phi=0.802$ in a constant-product AMM; $\Phi=0.466$ in the AMM under a slower exploration schedule, a difference we do not explain). Making disclosure unverifiable, through MACI-style encrypted overrides, brings converged learners below the gate, but only under a 10x slower exploration schedule added after the pre-registered one failed: 70% of logit and 95% of AMM sessions converge, $\Phi=0.082$ and $\Phi=0.097$, and AMM net retail surplus rises from $0.578$ to $1.452$ ($p=7.3 \times 10^{-12}$). This does not show that collusion is impossible: a scripted cartel that monitors revealed fees held $\Phi=0.90$, and it is not an established equilibrium. We implement the mechanism as a Foundry reference contract with a Noir/UltraHonk circuit (v1.0.0: 15,155 gates, $78$ ms proving, $2.42$M verification gas; v2.0.2 threshold committee: 40,965 gates, $142$ ms, $2.56$M). The remaining trust assumption is coordinator privacy.
+
+COMMENTS
+15 pages (v2.0.2 had 13). Code, data and the scripts that generate every number: https://github.com/ss1738/entropy-amm
+(source: the commit after v2.0.2; the cartel test and its corrected probes are in review/2026-12-02-kill-test/)
+
+IMPLEMENTATION NUMBERS
+The paper's implementation section describes and measures v1.0.0 (single coordinator). Table 5 sets v1.0.0 beside v2.0.2
+(2-of-3 threshold committee). The v2 circuit and gas figures were measured at v2.0.0 and transcribed into
+results/implementation_metrics_v2.json; the circuit is unchanged through v2.0.2, the contract changed in v2.0.2 and its gas
+was not re-measured. Test counts for v2.0.2 are the README's (mpc and simulation counts re-collected 2026-12-02).
+
+BUILD (existing process; run from the repository root)
+  .venv/bin/python paper/build_figures.py
+  (cd paper && latexmk -pdf main.tex)
+  (cd paper && COPYFILE_DISABLE=1 tar czf arxiv_bundle.tar.gz main.tex main.bbl generated/numbers.tex \
+     generated/tables/ablation.tex generated/tables/amm.tex generated/tables/barrier.tex generated/tables/designs.tex \
+     generated/tables/impl.tex generated/tables/impl_versions.tex generated/tables/tests.tex figures/fig_ablation.pdf \
+     figures/fig_amm.pdf figures/fig_barrier.pdf figures/fig_designs.pdf figures/fig_gates.pdf)
+The bundle command is reconstructed from the member list and order of the v2.0.2 tarball plus the one new table
+(impl_versions.tex); no script for it exists in the repo. The bundle is gitignored by name (paper/.gitignore), so it exists
+on disk only; its hash is below and in paper/SHA256SUMS.
+
+SOURCE TO UPLOAD (if the owner decides to)
+paper/arxiv_bundle.tar.gz   SHA-256 1a7914025f34f79a394fb82d61948bace883948899a5123518c1860df52aaf1c
+Rendered PDF: paper/main.pdf   SHA-256 0a877218e98bc3011e6f068642529b6422b7d98f82b01f32010d6adb415588a1
+Checks: latexmk exit 0, 15 pages, 0 overfull boxes, 0 undefined references; the bundle compiles standalone with pdflatex to
+identical text; all 15 members equal the working files (review/2026-12-02-kill-test/v2/verify_release.py).

@@ -1,0 +1,21 @@
+TITLE
+The Receipt-Freeness Barrier: Breaking Algorithmic Collusion in Automated Market Makers
+
+AUTHORS
+Satyawan Singh
+
+ABSTRACT (verbatim from paper/main.tex at v2.0.2, number macros expanded to the values printed in the PDF; 1,895 characters, arXiv limit 1,920)
+Reinforcement-learning market makers that compete on fees learn to sustain supra-competitive prices without communicating. We ask whether an automated market maker (AMM) can be designed so that this tacit collusion fails, and we pre-register quantitative gates and test every candidate against them before building anything. Execution noise added to public quotes does not break collusion, because agents can still read each other's quotes. Randomising order routing raises the competitive fee and harms traders. Batched clearing appears to work, but only because it lowers the per-decision discount factor: at a realistic per-block discount ($\gamma_{block}=0.999$) converged learners re-collude ($\Phi=0.445$). Hiding quotes and adding noise does suppress collusion, but it hits what we call the receipt-freeness barrier: when liquidity providers may voluntarily open their own quote commitments, they learn to do so, and collusion returns ($\Phi=0.796$ in a logit pricing game and $\Phi=0.802$ in a constant-product AMM with loss-versus-rebalancing and endogenous liquidity). Making disclosure unverifiable, through MACI-style encrypted overrides with secret key rotation, removes the barrier, but only with a 10x longer training horizon added after the pre-registered horizon failed the gate. With it, 70% of logit and 95% of AMM sessions converge, the own-game collusion index falls to $\Phi=0.082$ and $\Phi=0.097$, messages carry at most $0.076$ bits about the executed fee, and net retail surplus in the AMM rises from $0.578$ to $1.452$ (exact Mann-Whitney $p=7.3 \times 10^{-12}$, complete separation). We implement the mechanism as a Foundry reference contract with a Noir/UltraHonk circuit (15,155 gates, $\approx78$ ms proving, $2.42$M verification gas) that binds the coordinator to the fee setter's actual encrypted messages. The remaining trust assumption is coordinator privacy.
+
+CATEGORIES
+Primary: cs.GT (Computer Science and Game Theory)
+Cross-lists: cs.CR (Cryptography and Security), q-fin.TR (Trading and Market Microstructure)
+
+COMMENTS
+13 pages, 6 figures, 5 tables. Code, data and the scripts that generate every number in the paper: https://github.com/ss1738/entropy-amm (paper source at v2.0.2; implementation measurements reproduce at v1.0.0)
+
+SOURCE TO UPLOAD
+paper/arxiv_bundle.tar.gz (v2.0.2)
+SHA-256 2de86200d23c99e77c4561161d2d095f57bcc4e271a057d797b34dbb1be6cfca
+(compiles standalone with pdflatex; includes main.bbl, so arXiv does not need to run BibTeX)
+Rendered PDF: paper/main.pdf, SHA-256 13b35e71afa65e8fe26afc1d1d7b462333f05a8cf1f3c381b38f9e0a0d7585e0

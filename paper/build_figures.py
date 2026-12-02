@@ -526,6 +526,36 @@ rows = [["Python (simulation, equilibria, Gate 2A)", str(t["python"])],
         "MID", ["Total", str(t["python"] + t["noir"] + t["foundry"]["passed"])]]
 write_table("tests", ["Suite", "Passed"], [r if r == "MID" else [r[0].replace(",", "{,}"), r[1]] for r in rows], "lr")
 
+# ---- v1.0.0 versus v2.0.2 (results/implementation_metrics_v2.json is transcribed from the spec and README, not re-measured)
+V2 = json.loads((RES / "implementation_metrics_v2.json").read_text())
+c2, g2, t2, rb2 = V2["circuit"], V2["gas"], V2["tests"], V2["runtime_bytes"]
+cm = lambda x: f"{x:,}".replace(",", "{,}")
+num("VTwoGates", cm(c2["gates"]))
+num("VTwoAcir", str(c2["acir_opcodes"]))
+num("VTwoProofBytes", cm(c2["proof_bytes"]))
+num("VTwoProveMs", f"{c2['warm_prove_ms']['median']:.0f}")
+num("VTwoVerifyGas", f"{g2['verify_batch'] / 1e6:.2f}")
+num("VTwoSettleOneGas", f"{g2['settle_real']['1'] / 1e6:.2f}")
+num("VTwoSettleMaxGas", f"{g2['settle_real']['64'] / 1e6:.2f}")
+num("VTwoTestsTotal", str(t2["total"]))
+num("VOneTestsTotal", str(t["python"] + t["noir"] + t["foundry"]["passed"]))
+dag = r"$^\dagger$"
+vrows = [
+    ["UltraHonk gates / ACIR opcodes", f"{cm(c['gates'])} / {c['acir_opcodes']}", f"{cm(c2['gates'])} / {c2['acir_opcodes']}"],
+    ["Public inputs", str(c["public_inputs"]), str(c2["public_inputs"])],
+    ["Proof size", f"{cm(c['proof_bytes'])} B", f"{cm(c2['proof_bytes'])} B"],
+    ["Warm proving, median [min, max]", f"{c['warm_prove_ms']['median']:.0f} ms [{c['warm_prove_ms']['min']:.0f}, {c['warm_prove_ms']['max']:.0f}]",
+     f"{c2['warm_prove_ms']['median']:.0f} ms [{c2['warm_prove_ms']['min']:.0f}, {c2['warm_prove_ms']['max']:.0f}]"],
+    ["verifyBatch gas" + dag, cm(g["verify_batch"]), cm(g2["verify_batch"])],
+    ["settleBatch gas, real proof, 1 / 64 swaps" + dag, f"{cm(g['settle_real']['1'])} / {cm(g['settle_real']['64'])}",
+     f"{cm(g2['settle_real']['1'])} / {cm(g2['settle_real']['64'])}"],
+    ["EntropyAMM runtime bytes" + dag, cm(IM["runtime_bytes"]["EntropyAMM"]), cm(rb2["EntropyAMM"])],
+    "MID",
+    ["Tests: simulation / mpc / Noir / Foundry", f"{t['python']} / 0 / {t['noir']} / {t['foundry']['passed']}",
+     f"{t2['python']} / {t2['mpc']} / {t2['noir']} / {t2['foundry']}"],
+    ["Tests, total", str(t["python"] + t["noir"] + t["foundry"]["passed"]), str(t2["total"])]]
+write_table("impl_versions", ["Metric", r"v1.0.0 (single coordinator)", r"v2.0.2 (2-of-3 committee)"], vrows, "lrr")
+
 slope = (gs[16] - gs[1]) / 15
 fig, ax = plt.subplots(figsize=(3.2, 2.2))
 ns = sorted(gs)
@@ -541,8 +571,46 @@ ax.set_ylim(0, max(gs.values()) * 1.15)
 fig.savefig(FIG / "fig_gates.pdf", metadata={"CreationDate": None})
 plt.close(fig)
 
+# =========================================================================== v3 kill test and review probes
+# Inputs: results/kill_test_{sprt,summary}.csv (historical run, unchanged) and the corrected-harness evidence in
+# review/2026-12-02-kill-test/v2/results/ (see review/2026-12-02-kill-test/v2/RECORD.md for the commands).
+V2 = ROOT / "review" / "2026-12-02-kill-test" / "v2" / "results"
+
+
+def _rows(path):
+    """Read a CSV; the large per-seed evidence files are committed gzipped, so fall back to <path>.gz."""
+    path = Path(path)
+    if not path.exists() and Path(str(path) + ".gz").exists():
+        import gzip
+        with gzip.open(str(path) + ".gz", "rt", newline="") as fh:
+            return list(csv.DictReader(fh))
+    with open(path) as fh:
+        return list(csv.DictReader(fh))
+
+
+_ks = {float(r["sigma"]): r for r in _rows(RES / "kill_test_summary.csv")}[0.13]
+_krl = [r for r in _rows(RES / "kill_test_sprt.csv") if r["part"] == "rl"]  # clean has sigma 0, the others 0.13 rows used
+_mean_phi = lambda cond: float(np.mean([float(r["phi"]) for r in _krl if r["condition"] == cond and
+                                        (cond == "clean" or float(r["sigma"]) == 0.13)]))
+_gap = _rows(V2 / "verifiable_gap_beta4e-7_T3e7_seeds.csv")
+_fam = _rows(V2 / "s013_family_summary.csv")
+_pun = {r["label"]: r for r in _rows(V2 / "s013_punish_episode_summary.csv")}
+_sub = [r for r in _rows(V2 / "s013_subtier_seeds.csv") if r["label"] == "c-0.1tier_bern1.0"]
+_sub_gain = float(np.mean([float(r["gain"]) for r in _sub]))
+_sub_base = float(np.mean([float(r["V_comply"]) for r in _sub]))
+num("KillCartelPhi", f"{float(_ks['cartel_phi']):.2f}")
+num("KillRfPhi", f3(float(_ks["rl_rf_phi"])))
+num("KillCleanPhi", f3(_mean_phi("clean")))
+num("KillVerifPhi", f3(_mean_phi("verifiable")))
+num("KillVerifSchedPhi", f3(float(np.mean([float(r["phi_continuous"]) for r in _gap[:20]]))))
+num("KillFamilyN", str(len(_fam)))
+num("KillFamilyNeg", str(sum(float(r["gain_mean"]) < 0 for r in _fam)))
+num("KillPunishGain", f3(float(_pun["grid2"]["gain_mean"])))
+num("KillSubtierGain", f"{_sub_gain:.2f}")
+num("KillSubtierPct", f"{100 * _sub_gain / _sub_base:.1f}")
+
 # =========================================================================== macros
-lines = ["% Generated by paper/build_figures.py from results/. Do not edit by hand."]
+lines =["% Generated by paper/build_figures.py from results/. Do not edit by hand."]
 for k in sorted(NUM):
     lines.append(f"\\newcommand{{\\n{k}}}{{{NUM[k]}}}")
 (OUT / "generated" / "numbers.tex").write_text("\n".join(lines) + "\n")
