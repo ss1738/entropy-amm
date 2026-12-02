@@ -1,0 +1,10 @@
+{
+ "n": 30,
+ "converged": 30,
+ "T_median": 16496767.5,
+ "phi_grid_mean": 0.8144444444445195,
+ "phi_continuous_mean": 0.8234285714286481,
+ "phi_grid_first20": 0.793750000000087,
+ "phi_continuous_first20": 0.8021428571429465,
+ "phi_continuous_sd": 0.14463776005149628
+}

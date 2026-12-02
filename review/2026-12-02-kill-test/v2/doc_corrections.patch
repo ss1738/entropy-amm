@@ -1,0 +1,571 @@
+diff --git a/README.md b/README.md
+index cc7c6c9..f9c698f 100644
+--- a/README.md
++++ b/README.md
+@@ -1,8 +1,10 @@
+ # ENTROPY-AMM: falsification study of noise- and privacy-based anti-collusion mechanisms
+ 
+ Research result, not a product. Final status (section 9.5): hidden quotes + batching + VRF noise + receipt-free
+-overrides keep converged RL market makers near competitive fees (Phi <= 0.20) in both test environments, and raise
+-net retail surplus. The GO gate is met only with converged learners. The owner then unlocked `contracts/`, which now
++overrides keep converged tabular Q-learning market makers (two agents) near competitive fees (Phi <= 0.20) in both
++test environments, and raise net retail surplus. This describes what those learners found. It does not show that
++collusion is impossible under the mechanism (see "What this does not show"). The GO gate is met only with converged
++learners. The owner then unlocked `contracts/`, which now
+ holds an unaudited Foundry reference implementation (sections 10-12):
+ 
+ - The perturbation is secret-seeded, because a public-VRF-only perturbation leaks the base fee (section 10.2).
+@@ -40,8 +42,8 @@ stop tabular RL market makers from learning tacit collusion (Calvano et al. 2020
+ 2. Randomised routing (softmax temperature) raises the competitive fee and lowers trader welfare.
+ 3. Batching alone is a discount-rate artifact. With per-block discount 0.95 it looks decisive (Phi 0.095); at 0.999 converged learners re-collude (Phi 0.445) and punish defection.
+ 4. At realistic patience only hidden quotes + batching + noise suppress collusion (Phi 0.110). Here noise is necessary.
+-5. Self-disclosure defeats hidden quotes. LPs learn to open their own commitments, and collusion returns. Default learning schedule (logit game): Phi 0.740. Slow schedule: Phi 0.796 in the logit game and 0.802 in a constant-product AMM with LVR and LP entry/exit.
+-6. Receipt-free overrides (unverifiable cheap talk) remove punishment. Messages become babble and secret undercuts go unpunished. At the pre-registered horizon Phi was 0.26-0.39, which fails the 0.20 gate. A convergence control (section 9.4), a 10x horizon added after that failure, shows it was a training-length artifact: with it 70% of logit and 95% of AMM sessions converge, Phi falls to 0.082 (logit) and 0.097 (AMM), level with no disclosure, and AMM net retail surplus rises from 0.578 to 1.452 (exact one-sided Mann-Whitney p = 7.3e-12: every receipt-free seed beats every clean-market seed).
++5. Self-disclosure defeats hidden quotes. LPs learn to open their own commitments, and collusion returns. Default learning schedule (logit game): Phi 0.740. Slow schedule (beta 4e-7): Phi 0.796 in the logit game and 0.802 in a constant-product AMM with LVR and LP entry/exit. With exploration decay ten times slower (beta 4e-8, 30 seeds, kill-test controls) the AMM value is 0.466, still far above the 0.20 gate and above receipt-free play (0.103) at that schedule. Rerunning the later code at the earlier schedule gives 0.802 on the first 20 seeds, so the difference is not a code or benchmark artifact, and sessions converged under both schedules. Why slower exploration lowers Phi here is unresolved.
++6. Receipt-free overrides (unverifiable cheap talk) remove punishment. Messages become babble and secret undercuts go unpunished. At the pre-registered schedule Phi was 0.26-0.39, which fails the 0.20 gate, with no session converging. A control (section 9.4) added after that failure uses a 10x slower exploration schedule with a 10x longer cap, changed together: with it 70% of logit and 95% of AMM sessions converge, Phi falls to 0.082 (logit) and 0.097 (AMM), level with no disclosure, and AMM net retail surplus rises from 0.578 to 1.452 (exact one-sided Mann-Whitney p = 7.3e-12: every receipt-free seed beats every clean-market seed). Slower exploration also lowers Phi with no disclosure (AMM 0.147 to 0.109), so part of the improvement may be shared across conditions. Read the result as scoped to tabular learners and to the schedule it was measured at.
+ 7. Measurement lesson: a collusion index on realised profit, or against unperturbed benchmarks, is confounded under noise. Use posted fees against the perturbed game's own equilibrium (section 7.1).
+ 
+ ## Reproduce
+@@ -57,6 +59,18 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python numpy sc
+ .venv/bin/python -m sim.phase26 controls      # convergence / initialisation controls (long: ~10 min)
+ ```
+ 
++Cartel test and its corrected follow-up probes (details, tags and evidence files: `review/2026-12-02-kill-test/v2/RECORD.md`):
++```
++.venv/bin/python -m sim.kill_test             # historical run, long; writes results/kill_test_*.csv
++.venv/bin/python -m pytest review/2026-12-02-kill-test/v2/test_harness.py -q   # 14 harness checks
++R=review/2026-12-02-kill-test/v2/run_probe.py
++.venv/bin/python $R family     --sigma 0.13 --reps 4000  --tag s013_family
++.venv/bin/python $R oneshot    --sigma 0.13 --reps 20000 --start first-coop --tag s013_oneshot_firstcoop
++.venv/bin/python $R punishment --sigma 0.13 --reps 8000  --pun-len 0 --tag s013_punish_episode
++.venv/bin/python $R subtier    --sigma 0.13 --reps 20000 --tag s013_subtier
++.venv/bin/python review/2026-12-02-kill-test/v2/verifiable_gap.py --beta 4e-7 --T-max 30000000 --tag verifiable_gap_beta4e-7_T3e7
++```
++
+ ## ZK circuit (`zk/`, Noir 1.0.0 + Barretenberg 6.0.0 UltraHonk)
+ 
+ Packages:
+@@ -90,10 +104,13 @@ forge-std (v1.9.4) is vendored under `contracts/lib/forge-std`; `foundry.toml` s
+ 
+ ## Paper (`paper/`)
+ 
+-*The Receipt-Freeness Barrier: Breaking Algorithmic Collusion in Automated Market Makers*: a 13-page preprint
++*The Receipt-Freeness Barrier: Disrupting Learned Collusion in Automated Market Makers*: a 13-page preprint
+ draft. All of its numbers, tables and figures are generated from `results/`.
+ 
+-To reproduce the locked v1.0.0 paper and `results/implementation_metrics.json`, run `git checkout v1.0.0` first. On
++To reproduce the locked v1.0.0 paper and `results/implementation_metrics.json`, run `git checkout v1.0.0` first.
++`results/implementation_metrics_v2.json` holds the v2.0.2 figures the paper shows beside them. It is transcribed from
++`docs/MATH_SPEC.md` section 13 and this README, not re-measured: circuit and gas were measured at v2.0.0 (the circuit is
++unchanged through v2.0.2; the contract changed in v2.0.2 and its gas was not re-measured). On
+ `main` the code is v2.0.0, so the commands below would measure the v2 circuit and overwrite the paper's numbers.
+ ```
+ .venv/bin/python paper/collect_impl_metrics.py   # re-measures circuit, gas and test counts -> results/implementation_metrics.json
+@@ -101,6 +118,25 @@ To reproduce the locked v1.0.0 paper and `results/implementation_metrics.json`,
+ cd paper && latexmk -pdf main.tex
+ ```
+ 
++## What this does not show
++Section 14 of `docs/MATH_SPEC.md` and `review/2026-12-02-kill-test/v2/RECORD.md` hold the evidence.
++- **No general collusion prevention.** The revealed effective fee of each pool stays public, with a lag. In the AMM at
++  sigma = 0.13, a scripted cartel that monitors both pools' fees with a CUSUM trigger held Phi of about 0.90 on
++  held-out seeds, and none of 25 grid-fee deviations was profitable against it (the script's own label for this run,
++  "KILLED", is kept as a historical output, not as an established result).
++- **That cartel is not an established equilibrium.** Follow-up probes found profitable deviations outside the
++  restricted family: undercuts smaller than one grid tier (a permanent 0.1-tier undercut gains about 0.8% of
++  discounted profit), and playing one grid tier above Nash during a punishment episode.
++- **The size of the disclosure barrier depends on the exploration schedule.** Phi under verifiable disclosure is 0.802
++  (beta 4e-7) and 0.466 (beta 4e-8) in the AMM. The cause is unresolved; it is not simply that earlier runs were cut
++  short, because sessions converged under both.
++- **Other cartel strategies are unresolved.** Nobody has shown that a credible cartel exists in this mechanism, and
++  nobody has shown that none does.
++- **Simulation and contract differ.** The simulation jitters fees with Gaussian noise, the contract with discrete
++  uniform noise of +/-14 bps, which allows detection with no false alarms. Simulated retail demand reacts to the
++  realised fee in the same period, while contract swaps are escrowed before the fee exists. The simulated observation
++  lag is two batches, while the contract's depends on when a batch is settled (one batch to the 256-block timeout).
++
+ ## Limits
+ - Tabular Q-learning and actor-critic only, with N = 2 LPs.
+ - The AMM is stylised and uncalibrated.
+diff --git a/docs/MATH_SPEC.md b/docs/MATH_SPEC.md
+index 0157782..564b64e 100644
+--- a/docs/MATH_SPEC.md
++++ b/docs/MATH_SPEC.md
+@@ -80,6 +80,8 @@ regimes are simulated:
+ ### 4.2 Design A: stochastic fee jitter
+ 
+ $\tilde f_i = \mathrm{clip}(f_i + \eta_i, 1, 3)$ with $\eta_i \sim \mathcal N(0, \sigma^2)$ i.i.d. per LP per period.
++(The Calvano runs use these bounds. The AMM runs use [0, 3]; see `sim/amm_experiments.py` and `sim/phase26.py`. The
++contract draws $\eta$ from a discrete uniform distribution instead; see section 14.5.)
+ Clipping makes $\mathbb E[\eta] \ne 0$ near the bounds. The bounds are 13+ tiers from the grid, so the
+ effect is negligible for $\sigma \le 0.2$ [CONJECTURED; measured as part of $\bar\pi$].
+ 
+@@ -498,6 +500,8 @@ CPMM + LVR + LP entry/exit (net retail CS, fees and slippage):
+ | C, binary talk | **0.370 [0.364,0.376]** | 1.233 [1.228,1.238] | 7.4e-19 | 0.50 | 0.50 | 0.019 | 0.000 / −0.005 | +0.123 (0.95) | 0.00 |
+ | C, full talk | **0.394 [0.391,0.397]** | 1.181 [1.179,1.184] | 6.3e-18 | 0.94 | 0.55 | 0.126 | 0.000 / +0.009 | +0.080 (0.85) | 0.00 |
+ 
++The `C, verifiable` row ($\Phi$ 0.802) was measured at $\beta$ = 4e-7. Under $\beta$ = 4e-8 the same condition gives 0.466 (section 14.6); the difference is unresolved.
++
+ ### 9.2 Findings
+ 
+ 1. [MEASURED] **Verifiable disclosure breaks Design C in the AMM too.** $\Phi$ 0.802, with converged learners,
+@@ -540,9 +544,9 @@ Controls fixed before running:
+ - (a) Nash-centred initialisation: payoff against a rival at the grid Nash fee, instead of against a uniform rival.
+ - (b) Message-blind state: messages can still be sent, but the rival's message is excluded from the state,
+   so the state space matches no disclosure.
+-- (c) 10× horizon: $\beta$ = 4e-8, 3e8 periods.
++- (c) 10× schedule: $\beta$ = 4e-8 and a cap of 3e8 periods (exploration decay and cap changed together).
+ 
+-No disclosure was re-run at the same 10× horizon. The original Phase 2.6 conditions were re-run and
++No disclosure was re-run at the same 10× schedule. The original Phase 2.6 conditions were re-run and
+ reproduced exactly. 20 seeds. [MEASURED]
+ 
+ | condition | logit $\Phi$ [95% CI] | conv | logit $W_H$ | AMM $\Phi$ [95% CI] | conv | AMM net CS [p vs clean] |
+@@ -560,23 +564,23 @@ fixed through 1e5 periods of mostly random play, so the convergence test fired b
+ It is a premature stop, not an equilibrium. (Median periods per condition are in the raw CSVs, column T.)
+ 
+ Findings:
+-- [MEASURED] **The Phase 2.6 excess ($\Phi$ 0.26–0.39) was a training-horizon artifact.** With 10× training,
++- [MEASURED] **The Phase 2.6 excess ($\Phi$ 0.26–0.39) disappears under a 10× slower exploration schedule with a 10× longer cap.** The two were changed together, so the cause is not isolated; section 14.6 shows slower exploration lowers $\Phi$ in other conditions too. With the 10× schedule,
+   binary talk converges (70% / 95% of sessions) to $\Phi$ 0.082 (logit) and 0.097 (AMM). That is below the 0.20
+-  gate, with CIs overlapping no disclosure at the same horizon (0.108 / 0.109).
++  gate, with CIs overlapping no disclosure at the same schedule (0.108 / 0.109).
+ - [MEASURED] The message channel stays babble at convergence: send rate 0.51–0.57 regardless of the fee,
+   $\hat I(m; a^{\text{true}})$ ≤ 0.076 bits. Secret undercuts trigger no punishment (IRF lag 1 = 0.000).
+-- [MEASURED] At the short horizon, state size accounts for part of the excess, but not all of it: the
++- [MEASURED] At the original schedule, state size accounts for part of the excess, but not all of it: the
+   message-blind state lowers $\Phi$ from 0.260 to 0.197 (logit) and from 0.370 to 0.266 (AMM).
+ - [MEASURED] Net retail surplus in the AMM rises from 0.578 (clean) to 1.452, $p$ = 5e-23, after LP exit.
+ 
+-**Disclosure of the change.** The 10× horizon was introduced after Phase 2.6 failed its gate, at the
++**Disclosure of the change.** The 10× schedule was introduced after Phase 2.6 failed its gate, at the
+ directive's request. Under the schedule pre-registered for Phase 2.6, the gate failed. Under converged
+ learners, it passes.
+ 
+ ### 9.5 Final status
+ 
+ The literal Phase 2.6 GO condition ($\Phi \le 0.20$ in both environments, plus a welfare gain with $p < 0.01$)
+-**is met for converged learners** (10× horizon). It is **not met** at the originally pre-registered horizon.
++**is met for converged learners** (10× slower exploration schedule). It is **not met** at the originally pre-registered schedule.
+ Per the Phase 2.6b directive, `contracts/` **remains locked**. Unlocking is a separate decision for the
+ project owner.
+ 
+@@ -587,9 +591,15 @@ Open risks a GO would carry:
+    out of sample, and it was not run against receipt-free talk.
+ 3. The AMM is stylised and uncalibrated.
+ 4. Novelty is unverified against the delayed-monitoring and MACI literatures.
++5. The result concerns tabular learners. It does not show that no cartel strategy is sustainable under the
++   mechanism (section 14).
+ 
+ ## 10. Reference Smart Contract & Gas Benchmarks
+ 
++Sections 10 to 12 describe and measure the v1.0.0 implementation (single coordinator key). The v2 threshold
++committee, and its circuit, gas and test figures, are in section 13 (13.3, 13.9). The paper's version table
++(`paper/generated/tables/impl_versions.tex`) sets the two side by side.
++
+ Status: `contracts/` unlocked by the project owner after 9.4. This is a self-contained Foundry reference
+ implementation (`contracts/src/EntropyAMM.sol`, no external AMM dependencies). It is **unaudited and not for
+ deployment**.
+@@ -1205,9 +1215,120 @@ measured.
+ 
+ ### 13.9 Tests [MEASURED]
+ 
++At v2.0.0:
+ - Python simulation: 26.
+ - mpc: 8.
+ - Noir: 15.
+ - Foundry: 55, made up of 24 unit, 6 fuzz × 1,000, 7 invariant × 16,384 calls with 0 reverts, 10 ZK with real
+   threshold proofs, and 8 VRF adapter tests.
+ - **104 in total, all passing.**
++
++At v2.0.2 (README): mpc 9 and Foundry 56 (9 VRF adapter tests), so **106 in total**. The two additions are the tests
++named in the v2.0.2 notes above, `test_dleq_nonce_bound_to_key_and_transcript` and
++`test_closeBatchRevertsOnVrfOutOfGas`. Re-collected on 2026-12-02 with `pytest --collect-only`: 26 simulation and 9 mpc
++tests. The Noir and Foundry counts were not re-run in that session; they are the README's.
++
++Version comparison (v1.0.0 and v2.0.2 side by side, with which figures were not re-measured at v2.0.2):
++`results/implementation_metrics.json` (v1.0.0) and `results/implementation_metrics_v2.json` (transcribed from 13.3 and
++the README).
++
++## 14. Defense-aware cartel test (v3) and its limits
++
++This section scopes what sections 8 and 9 show. Evidence files: `review/2026-12-02-kill-test/` (historical review)
++and `review/2026-12-02-kill-test/v2/` (corrected harness, `RECORD.md`, per-seed CSVs, run metadata, tests).
++
++### 14.1 The historical run
++
++`sim/kill_test.py` trains matched-budget RL controls (beta 4e-8, T_max 3e8, 30 seeds) and gives the AMM a scripted
++cartel. Both firms post the same fee. Each firm runs a CUSUM likelihood-ratio test on both pools' revealed effective
++fees (one batch late), assuming Gaussian noise, and a crossing triggers K periods of grid Nash by both. The cartel
++(fee, tau, K) is tuned on seeds 0 to 9 and evaluated on seeds 10 to 29. Its recorded outputs
++(`results/kill_test_sprt.csv`, `results/kill_test_summary.csv`) are kept unchanged. At sigma = 0.13 they give a cartel
++Phi of 0.902 and a frozen deviation gain of -0.00715 with a bootstrap interval of [-0.00877, -0.00548], and the script
++labels the run "KILLED (monitor sustains collusion)". That label is the script's rule applied to a restricted
++deviation family. It is a historical output, not an equilibrium result. The recorded rows reproduce the summary
++columns exactly, and a rerun of the sigma = 0.13 cartel reproduces the 20 held-out rows with zero difference.
++
++### 14.2 Corrected diagnostic harness
++
++The first follow-up probe (`review/2026-12-02-kill-test/repro_s013.py`) had three defects, now fixed in
++`review/2026-12-02-kill-test/v2/harness.py` and covered by `v2/test_harness.py` (14 checks):
++
++- Its "Bernoulli" deviation used a deterministic hash of the period. The deviation periods fell at gaps of exactly
++  5, 8 and 13, so they were not independent draws. The new harness uses a separate SplitMix64 stream.
++- It counted H + 1 rewards, and a repetition that started late (because it was in a punishment episode at the end of
++  the burn-in) silently received fewer. The new harness counts exactly H rewards from the selected start.
++- The one-shot probe scored a repetition that never reached its start as zero. The new harness marks it NO_START,
++  excludes it, and reports the count (0 in all runs below).
++
++The original `sim/kill_test.play` draws deviation coin flips from the same stream as market noise, so paired comply
++and deviate runs do not share noise paths. That affects variance only. The new harness keeps the two streams apart.
++Against the corrected runs, every difference above 3 standard errors (up to 21) is in a Bernoulli cell with rho below 1;
++rho = 1, CUSUM-gated and one-shot cells agree within about one standard error.
++
++### 14.3 Corrected measurements (sigma = 0.13, frozen cartel: fee 1.6896, tau 4, K 20)
++
++Discounted gain of firm 0 from deviating, per-decision discount 0.999^4, 6,000 rewards from the start state, paired
++with the comply run on the same seeds. The comply value is about 117. Seeds start at 100,000.
++
++| probe | cells | result |
++|---|---|---|
++| 25 grid deviations (Bernoulli, CUSUM-gated), 4,000 seeds | 25 | all negative, from -1.5 (one tier below, rho 0.1) to -91 |
++| one-shot undercut, 20,000 seeds | 5 | -0.045 (z -5.6) for one tier below, to -8.1 for Nash; -0.028 (z -3.5) from the post-punishment state |
++| punishment episode, firm 0 plays another fee, 8,000 seeds | 18 | one tier above Nash +0.114 (z +96); half a tier above +0.096; a quarter tier above +0.058; all other grid fees negative (whole-episode deviation; a one-period deviation gives +0.008 at that tier) |
++| sub-tier undercut, permanent (rho 1), 20,000 seeds | 4 | 0.05 tier +0.52 (z +41); 0.1 tier +0.93 (z +50); 0.25 tier +1.42 (z +45); 0.5 tier -0.63 (z -13) |
++| sub-tier undercut, one-shot, 20,000 seeds | 4 | +0.003 to +0.013 (z +2.1 to +3.6) |
++
++### 14.4 Interpretation
++
++1. Low collusion among tested learners. Converged tabular Q-learners (N = 2, 30 seeds) under receipt-free overrides
++   reach Phi 0.103 at sigma = 0.13, against 0.869 in the clean market, at the slower exploration schedule (beta 4e-8). This holds for those learners and that schedule only.
++2. Resistance to a restricted deviation family. The scripted profile resists the 25 grid-fee deviations and the grid
++   one-shot undercuts, under long-run average profit and under discounted profit.
++3. Profitable punishment and finer-action deviations. Playing a little above Nash during punishment is profitable,
++   so the punishment is not a best response, and undercuts smaller than a grid tier are profitable because the
++   monitor has almost no power against them. The profile is therefore not an established equilibrium. The
++   punishment result partly reflects the script, which stops monitoring during punishment.
++4. Unresolved. Whether some other cartel strategy (finer monitoring, a credible punishment, history-dependent
++   deviation responses) is an equilibrium of this game has not been tested. No rescue was attempted.
++
++### 14.5 Gaps between the simulation and the contract
++
++- Noise. The simulation, and the cartel's likelihood ratio, use Gaussian noise. The contract draws a discrete
++  uniform integer in [-14, 14] bps (`zk/fee_lib/src/lib.nr`, `eta_index` and `clamp_fee`). Bounded noise lets a
++  monitor treat any fee outside the support as proof of a deviation, with no false alarms. This probably helps a
++  cartel, and it was not simulated. The standard deviation is sqrt(70), about 8.4 bps, against 7.8 bps for
++  sigma = 0.13 at a 30 bps Nash fee.
++- Demand timing. In the simulation, retail demand responds in the same period to the realised noisy fee
++  (`sim/amm_agents.py`, `_step`). In the contract, swaps are escrowed during the batch (`submitSwap`) and the fee is
++  fixed later at `settleBatch`, so a secret undercut cannot attract same-batch flow.
++- Observation lag. The simulation gives decisions fees that are two periods old. In the contract, a batch can settle
++  at the start of the next one, and a late settlement can delay the reveal until the 256-block timeout.
++- Action granularity. The simulation uses a 15-point grid, about 6 bps per tier at the contract's scaling. The
++  contract accepts any integer bps fee, so the sub-tier deviations in 14.3 are available there.
++
++### 14.6 Verifiable disclosure: 0.802 versus 0.466
++
++Section 9.1 reports $\Phi$ = 0.802 for verifiable disclosure in the AMM (20 seeds, $\beta$ = 4e-7, cap 3e7, continuous-fee
++benchmark). The kill-test controls (`results/kill_test_sprt.csv`) give 0.466 at sigma = 0.13 (30 seeds, $\beta$ = 4e-8, cap
++3e8, grid benchmark), and 0.32 to 0.53 across sigma. Evidence collected so far:
++
++- Rerunning the kill-test RL code (`review/2026-12-02-kill-test/v2/verifiable_gap.py`) at $\beta$ = 4e-7 and cap 3e7 gives
++  $\Phi$ = 0.802 on the first 20 seeds under the continuous benchmark (0.794 under the grid benchmark; 0.814 and 0.823 on all
++  30 seeds). So the gap is not a code, seed-count or benchmark-convention artifact.
++- Sessions converged under both schedules (median 1.65e7 periods at $\beta$ = 4e-7, 1.13e8 at 4e-8, both below their caps).
++  The earlier runs were not cut short, so "training horizon" does not describe this gap. Only the exploration decay rate
++  differs among converged runs.
++- Slower exploration lowers $\Phi$ in other conditions as well: no disclosure 0.147 to 0.109 (section 9.4), verifiable
++  0.802 to 0.466; the clean market barely moves (0.886 to 0.869). For receipt-free play at the original schedule, the cap
++  was reached without convergence, so a longer run was needed there.
++
++Unresolved: why slower exploration lowers $\Phi$ under verifiable disclosure, whether the same effect accounts for part of
++the receipt-free improvement in 9.4, and at which schedule the barrier should be quoted. What is stable across the two
++schedules is the ordering: verifiable disclosure stays far above the 0.20 gate and above receipt-free play measured at the
++same schedule (0.466 against 0.103 in the kill-test controls).
++
++### 14.7 What remains unknown
++
++Whether the results change under the contract's uniform noise and timing; whether a different cartel is an equilibrium;
++whether non-tabular or larger-N learners collude; and the cause of the schedule dependence in 14.6.
+diff --git a/paper/build_figures.py b/paper/build_figures.py
+index c1e058d..33187eb 100644
+--- a/paper/build_figures.py
++++ b/paper/build_figures.py
+@@ -526,6 +526,36 @@ rows = [["Python (simulation, equilibria, Gate 2A)", str(t["python"])],
+         "MID", ["Total", str(t["python"] + t["noir"] + t["foundry"]["passed"])]]
+ write_table("tests", ["Suite", "Passed"], [r if r == "MID" else [r[0].replace(",", "{,}"), r[1]] for r in rows], "lr")
+ 
++# ---- v1.0.0 versus v2.0.2 (results/implementation_metrics_v2.json is transcribed from the spec and README, not re-measured)
++V2 = json.loads((RES / "implementation_metrics_v2.json").read_text())
++c2, g2, t2, rb2 = V2["circuit"], V2["gas"], V2["tests"], V2["runtime_bytes"]
++cm = lambda x: f"{x:,}".replace(",", "{,}")
++num("VTwoGates", cm(c2["gates"]))
++num("VTwoAcir", str(c2["acir_opcodes"]))
++num("VTwoProofBytes", cm(c2["proof_bytes"]))
++num("VTwoProveMs", f"{c2['warm_prove_ms']['median']:.0f}")
++num("VTwoVerifyGas", f"{g2['verify_batch'] / 1e6:.2f}")
++num("VTwoSettleOneGas", f"{g2['settle_real']['1'] / 1e6:.2f}")
++num("VTwoSettleMaxGas", f"{g2['settle_real']['64'] / 1e6:.2f}")
++num("VTwoTestsTotal", str(t2["total"]))
++num("VOneTestsTotal", str(t["python"] + t["noir"] + t["foundry"]["passed"]))
++dag = r"$^\dagger$"
++vrows = [
++    ["UltraHonk gates / ACIR opcodes", f"{cm(c['gates'])} / {c['acir_opcodes']}", f"{cm(c2['gates'])} / {c2['acir_opcodes']}"],
++    ["Public inputs", str(c["public_inputs"]), str(c2["public_inputs"])],
++    ["Proof size", f"{cm(c['proof_bytes'])} B", f"{cm(c2['proof_bytes'])} B"],
++    ["Warm proving, median [min, max]", f"{c['warm_prove_ms']['median']:.0f} ms [{c['warm_prove_ms']['min']:.0f}, {c['warm_prove_ms']['max']:.0f}]",
++     f"{c2['warm_prove_ms']['median']:.0f} ms [{c2['warm_prove_ms']['min']:.0f}, {c2['warm_prove_ms']['max']:.0f}]"],
++    ["verifyBatch gas" + dag, cm(g["verify_batch"]), cm(g2["verify_batch"])],
++    ["settleBatch gas, real proof, 1 / 64 swaps" + dag, f"{cm(g['settle_real']['1'])} / {cm(g['settle_real']['64'])}",
++     f"{cm(g2['settle_real']['1'])} / {cm(g2['settle_real']['64'])}"],
++    ["EntropyAMM runtime bytes" + dag, cm(IM["runtime_bytes"]["EntropyAMM"]), cm(rb2["EntropyAMM"])],
++    "MID",
++    ["Tests: simulation / mpc / Noir / Foundry", f"{t['python']} / 0 / {t['noir']} / {t['foundry']['passed']}",
++     f"{t2['python']} / {t2['mpc']} / {t2['noir']} / {t2['foundry']}"],
++    ["Tests, total", str(t["python"] + t["noir"] + t["foundry"]["passed"]), str(t2["total"])]]
++write_table("impl_versions", ["Metric", r"v1.0.0 (single coordinator)", r"v2.0.2 (2-of-3 committee)"], vrows, "lrr")
++
+ slope = (gs[16] - gs[1]) / 15
+ fig, ax = plt.subplots(figsize=(3.2, 2.2))
+ ns = sorted(gs)
+@@ -541,8 +571,46 @@ ax.set_ylim(0, max(gs.values()) * 1.15)
+ fig.savefig(FIG / "fig_gates.pdf", metadata={"CreationDate": None})
+ plt.close(fig)
+ 
++# =========================================================================== v3 kill test and review probes
++# Inputs: results/kill_test_{sprt,summary}.csv (historical run, unchanged) and the corrected-harness evidence in
++# review/2026-12-02-kill-test/v2/results/ (see review/2026-12-02-kill-test/v2/RECORD.md for the commands).
++V2 = ROOT / "review" / "2026-12-02-kill-test" / "v2" / "results"
++
++
++def _rows(path):
++    """Read a CSV; the large per-seed evidence files are committed gzipped, so fall back to <path>.gz."""
++    path = Path(path)
++    if not path.exists() and Path(str(path) + ".gz").exists():
++        import gzip
++        with gzip.open(str(path) + ".gz", "rt", newline="") as fh:
++            return list(csv.DictReader(fh))
++    with open(path) as fh:
++        return list(csv.DictReader(fh))
++
++
++_ks = {float(r["sigma"]): r for r in _rows(RES / "kill_test_summary.csv")}[0.13]
++_krl = [r for r in _rows(RES / "kill_test_sprt.csv") if r["part"] == "rl"]  # clean has sigma 0, the others 0.13 rows used
++_mean_phi = lambda cond: float(np.mean([float(r["phi"]) for r in _krl if r["condition"] == cond and
++                                        (cond == "clean" or float(r["sigma"]) == 0.13)]))
++_gap = _rows(V2 / "verifiable_gap_beta4e-7_T3e7_seeds.csv")
++_fam = _rows(V2 / "s013_family_summary.csv")
++_pun = {r["label"]: r for r in _rows(V2 / "s013_punish_episode_summary.csv")}
++_sub = [r for r in _rows(V2 / "s013_subtier_seeds.csv") if r["label"] == "c-0.1tier_bern1.0"]
++_sub_gain = float(np.mean([float(r["gain"]) for r in _sub]))
++_sub_base = float(np.mean([float(r["V_comply"]) for r in _sub]))
++num("KillCartelPhi", f"{float(_ks['cartel_phi']):.2f}")
++num("KillRfPhi", f3(float(_ks["rl_rf_phi"])))
++num("KillCleanPhi", f3(_mean_phi("clean")))
++num("KillVerifPhi", f3(_mean_phi("verifiable")))
++num("KillVerifSchedPhi", f3(float(np.mean([float(r["phi_continuous"]) for r in _gap[:20]]))))
++num("KillFamilyN", str(len(_fam)))
++num("KillFamilyNeg", str(sum(float(r["gain_mean"]) < 0 for r in _fam)))
++num("KillPunishGain", f3(float(_pun["grid2"]["gain_mean"])))
++num("KillSubtierGain", f"{_sub_gain:.2f}")
++num("KillSubtierPct", f"{100 * _sub_gain / _sub_base:.1f}")
++
+ # =========================================================================== macros
+-lines = ["% Generated by paper/build_figures.py from results/. Do not edit by hand."]
++lines =["% Generated by paper/build_figures.py from results/. Do not edit by hand."]
+ for k in sorted(NUM):
+     lines.append(f"\\newcommand{{\\n{k}}}{{{NUM[k]}}}")
+ (OUT / "generated" / "numbers.tex").write_text("\n".join(lines) + "\n")
+diff --git a/paper/generated/numbers.tex b/paper/generated/numbers.tex
+index c9d6271..e48eeae 100644
+--- a/paper/generated/numbers.tex
++++ b/paper/generated/numbers.tex
+@@ -72,6 +72,16 @@
+ \newcommand{\nInvCalls}{16{,}384}
+ \newcommand{\nInvReverts}{0}
+ \newcommand{\nInvRuns}{256}
++\newcommand{\nKillCartelPhi}{0.90}
++\newcommand{\nKillCleanPhi}{0.869}
++\newcommand{\nKillFamilyN}{25}
++\newcommand{\nKillFamilyNeg}{25}
++\newcommand{\nKillPunishGain}{0.114}
++\newcommand{\nKillRfPhi}{0.103}
++\newcommand{\nKillSubtierGain}{0.93}
++\newcommand{\nKillSubtierPct}{0.8}
++\newcommand{\nKillVerifPhi}{0.466}
++\newcommand{\nKillVerifSchedPhi}{0.802}
+ \newcommand{\nLeakTrials}{2{,}000}
+ \newcommand{\nLearnedDisclosePhi}{0.740}
+ \newcommand{\nLearnedDiscloseProfitGain}{22}
+@@ -122,6 +132,15 @@
+ \newcommand{\nTestsTotal}{81}
+ \newcommand{\nTestsUnit}{21}
+ \newcommand{\nTestsZK}{10}
++\newcommand{\nVOneTestsTotal}{81}
++\newcommand{\nVTwoAcir}{728}
++\newcommand{\nVTwoGates}{40{,}965}
++\newcommand{\nVTwoProofBytes}{8{,}768}
++\newcommand{\nVTwoProveMs}{142}
++\newcommand{\nVTwoSettleMaxGas}{4.26}
++\newcommand{\nVTwoSettleOneGas}{2.64}
++\newcommand{\nVTwoTestsTotal}{106}
++\newcommand{\nVTwoVerifyGas}{2.56}
+ \newcommand{\nVerifyGas}{2.42}
+ \newcommand{\nVerifyGasExact}{2{,}424{,}386}
+ \newcommand{\nWinnerSlowDevGain}{0.007}
+diff --git a/paper/main.tex b/paper/main.tex
+index 2f45b0d..15483ef 100644
+--- a/paper/main.tex
++++ b/paper/main.tex
+@@ -22,7 +22,7 @@
+ % Every empirical number below is a macro generated from results/ by paper/build_figures.py.
+ \input{generated/numbers}
+ 
+-\title{The Receipt-Freeness Barrier:\\Breaking Algorithmic Collusion in Automated Market Makers}
++\title{The Receipt-Freeness Barrier:\\Disrupting Learned Collusion in Automated Market Makers}
+ \author{Satyawan Singh}
+ \date{Preprint draft, December 2026}
+ 
+@@ -30,7 +30,7 @@
+ \maketitle
+ 
+ \begin{abstract}
+-Reinforcement-learning market makers that compete on fees learn to sustain supra-competitive prices without communicating. We ask whether an automated market maker (AMM) can be designed so that this tacit collusion fails, and we pre-register quantitative gates and test every candidate against them before building anything. Execution noise added to public quotes does not break collusion, because agents can still read each other's quotes. Randomising order routing raises the competitive fee and harms traders. Batched clearing appears to work, but only because it lowers the per-decision discount factor: at a realistic per-block discount ($\gamma_{\mathrm{block}}=0.999$) converged learners re-collude ($\Phi=\nBatchSlowPhi$). Hiding quotes and adding noise does suppress collusion, but it hits what we call the \emph{receipt-freeness barrier}: when liquidity providers may voluntarily open their own quote commitments, they learn to do so, and collusion returns ($\Phi=\nLogitVerifPhi$ in a logit pricing game and $\Phi=\nAmmVerifPhi$ in a constant-product AMM with loss-versus-rebalancing and endogenous liquidity). Making disclosure unverifiable, through MACI-style encrypted overrides with secret key rotation, removes the barrier, but only with a 10$\times$ longer training horizon added after the pre-registered horizon failed the gate. With it, \nLogitLongConv\% of logit and \nAmmLongConv\% of AMM sessions converge, the own-game collusion index falls to $\Phi=\nLogitLongPhi$ and $\Phi=\nAmmLongPhi$, messages carry at most $\nLongMIMax$ bits about the executed fee, and net retail surplus in the AMM rises from $\nAmmCleanCS$ to $\nAmmLongCS$ (exact Mann-Whitney $p=\nAmmLongPMW$, complete separation). We implement the mechanism as a Foundry reference contract with a Noir/UltraHonk circuit (\nGates{} gates, $\approx\nProveMs$\,ms proving, $\nVerifyGas$M verification gas) that binds the coordinator to the fee setter's actual encrypted messages. The remaining trust assumption is coordinator privacy.
++Reinforcement-learning market makers that compete on fees learn to sustain supra-competitive prices without communicating. We ask whether an automated market maker (AMM) can be designed so that tabular Q-learners do not learn this tacit collusion, and we pre-register quantitative gates and test every candidate before building. Execution noise added to public quotes does not break collusion, because agents can still read each other's quotes. Randomising order routing raises the competitive fee and harms traders. Batched clearing appears to work, but only because it lowers the per-decision discount factor: at a realistic per-block discount ($\gamma_{\mathrm{block}}=0.999$) converged learners re-collude ($\Phi=\nBatchSlowPhi$). Hiding quotes and adding noise does suppress collusion, but it hits what we call the \emph{receipt-freeness barrier}: when liquidity providers may voluntarily open their own quote commitments, they learn to do so, and collusion returns ($\Phi=\nLogitVerifPhi$ in a logit pricing game and $\Phi=\nAmmVerifPhi$ in a constant-product AMM; $\Phi=\nKillVerifPhi$ in the AMM under a slower exploration schedule, a difference we do not explain). Making disclosure unverifiable, through MACI-style encrypted overrides, brings converged learners below the gate, but only under a 10$\times$ slower exploration schedule added after the pre-registered one failed: \nLogitLongConv\% of logit and \nAmmLongConv\% of AMM sessions converge, $\Phi=\nLogitLongPhi$ and $\Phi=\nAmmLongPhi$, and AMM net retail surplus rises from $\nAmmCleanCS$ to $\nAmmLongCS$ ($p=\nAmmLongPMW$). This does not show that collusion is impossible: a scripted cartel that monitors revealed fees held $\Phi=\nKillCartelPhi$, and it is not an established equilibrium. We implement the mechanism as a Foundry reference contract with a Noir/UltraHonk circuit (v1.0.0: \nGates{} gates, $\nProveMs$\,ms proving, $\nVerifyGas$M verification gas; v2.0.2 threshold committee: \nVTwoGates{} gates, $\nVTwoProveMs$\,ms, $\nVTwoVerifyGas$M). The remaining trust assumption is coordinator privacy.
+ \end{abstract}
+ 
+ % =====================================================================================================
+@@ -44,12 +44,12 @@ This paper asks a design question: \emph{can the AMM mechanism itself make tacit
+ \begin{enumerate}
+ \item A measurement point (Section~\ref{sec:phi}): under noise, a collusion index computed from realised profit, or against the unperturbed game's equilibria, mis-reports collusion. We use an \emph{own-game} index $\Phi$ computed from posted fees against the Nash and monopoly fees of the perturbed game itself.
+ \item Three negative results (Section~\ref{sec:fail}): public-quote execution noise does not break collusion; routing randomness harms traders; and batching alone is a discount-rate artifact.
+-\item The \emph{receipt-freeness barrier} (Section~\ref{sec:barrier}): hidden quotes plus noise suppress collusion, but liquidity providers learn to voluntarily open their commitments, which restores collusion in both a logit benchmark and a constant-product AMM. A commitment can always be opened by its creator, so hiding alone cannot stop this.
+-\item A design that removes the barrier (Section~\ref{sec:fix}): encrypted, unverifiable overrides with secret key rotation, following receipt-free voting \citep{benaloh1994} and MACI \citep{buterin2019maci}, combined with coordinator-seeded noise. With converged learners, collusion falls below the gate in both environments and retail surplus rises.
+-\item A reference implementation (Section~\ref{sec:impl}): a Solidity AMM with a Noir circuit \citep{noir} proved with Barretenberg UltraHonk \citep{barretenberg}, in which the coordinator cannot choose the fee. We also report a leak we found in the obvious design (public VRF noise reveals the base fee) and a liquidity-sniping fix.
++\item The \emph{receipt-freeness barrier} (Section~\ref{sec:barrier}): hidden quotes plus noise suppress collusion, but liquidity providers learn to voluntarily open their commitments, which restores collusion in both a logit benchmark and a constant-product AMM ($\Phi=\nLogitVerifPhi$ and $\nAmmVerifPhi$ under the slow schedule; $\nKillVerifPhi$ in the AMM under a $10\times$ slower exploration schedule, a difference we leave unexplained, Section~\ref{sec:validity}). A commitment can always be opened by its creator, so hiding alone cannot stop this.
++\item A design that, for converged tabular learners, removes the barrier (Section~\ref{sec:fix}): encrypted, unverifiable overrides with secret key rotation, following receipt-free voting \citep{benaloh1994} and MACI \citep{buterin2019maci}, combined with coordinator-seeded noise. With converged tabular learners, collusion falls below the gate in both environments and retail surplus rises. This is a result about the learners we trained; it does not show that collusion is impossible under the mechanism (Section~\ref{sec:validity}).
++\item A reference implementation (Section~\ref{sec:impl}; measured at v1.0.0, with v2.0.2 figures alongside): a Solidity AMM with a Noir circuit \citep{noir} proved with Barretenberg UltraHonk \citep{barretenberg}, in which the coordinator cannot choose the fee. We also report a leak we found in the obvious design (public VRF noise reveals the base fee) and a liquidity-sniping fix.
+ \end{enumerate}
+ 
+-\paragraph{Relation to imperfect monitoring.} \citet{calvano2021} already suggest that suppressing information about rivals' prices is a possible remedy, and \citet{greenporter1984} and \citet{abreu1991} show how noisy or delayed monitoring affects collusion. Our results are consistent with that literature: noise and delay help, but patient learners still collude unless the monitoring channel is closed. What we add is the observation that on-chain, the agents themselves can reopen the channel by disclosing, and that closing it requires receipt-freeness rather than secrecy. We have not exhaustively surveyed the mechanism-design literature, and Section~\ref{sec:validity} lists this as a limitation.
++\paragraph{Relation to imperfect monitoring.} \citet{calvano2021} already suggest that suppressing information about rivals' prices is a possible remedy, and \citet{greenporter1984} and \citet{abreu1991} show how noisy or delayed monitoring affects collusion. Our results are consistent with that literature: noise and delay help, but patient learners still collude unless the monitoring channel is closed. In our design the channel is degraded rather than closed: each pool's realised fee remains public with a lag, and a scripted cartel that monitored it still held $\Phi\approx 0.90$ in the AMM (Section~\ref{sec:validity}). What we add is the observation that on-chain, the agents themselves can reopen the channel by disclosing, and that closing it requires receipt-freeness rather than secrecy. We have not exhaustively surveyed the mechanism-design literature, and Section~\ref{sec:validity} lists this as a limitation.
+ 
+ % =====================================================================================================
+ \section{Model and Equilibria}\label{sec:model}
+@@ -150,10 +150,10 @@ If the continuation value of being observed to comply exceeds the competitive va
+ 
+ We gave each LP a learned disclosure bit. In the only cell that survived $\gamma=0.999$, LPs learned to disclose in \nLearnedDiscloseRate\% of periods, restoring $\Phi=\nLearnedDisclosePhi$ and raising their profit by \nLearnedDiscloseProfitGain\%.
+ 
+-Under the common slow schedule of Section~\ref{sec:fix}, verifiable disclosure restores $\Phi=\nLogitVerifPhi$ in the logit game (disclosure rate \nLogitVerifRate\%) and $\Phi=\nAmmVerifPhi$ in the AMM (\nAmmVerifRate\%). In both cases learners converge and punish (Table~\ref{tab:barrier}, Figure~\ref{fig:barrier}). We call this the \emph{receipt-freeness barrier}: any design that relies on LPs \emph{not knowing} each other's actions fails if LPs can \emph{prove} their own actions. The problem is the vote-buying problem of e-voting, where secrecy is insufficient and \emph{receipt-freeness} is required \citep{benaloh1994}.
++Under the common slow schedule of Section~\ref{sec:fix}, verifiable disclosure restores $\Phi=\nLogitVerifPhi$ in the logit game (disclosure rate \nLogitVerifRate\%) and $\Phi=\nAmmVerifPhi$ in the AMM (\nAmmVerifRate\%). In both cases learners converge and punish (Table~\ref{tab:barrier}, Figure~\ref{fig:barrier}). These values depend on the exploration schedule: in a later AMM run with exploration decay ten times slower (matched controls, 30 seeds), verifiable disclosure gave $\Phi=\nKillVerifPhi$, still well above the gate and above receipt-free play at the same schedule ($\nKillRfPhi$), but far below $\nAmmVerifPhi$. Rerunning that code at the earlier schedule gave $\Phi=\nKillVerifSchedPhi$ on the first 20 seeds, so the gap is not a code or benchmark difference. Sessions converged under both schedules, so it is not a matter of runs cut short. We do not know why slower exploration lowers $\Phi$ here. We call this the \emph{receipt-freeness barrier}: any design that relies on LPs \emph{not knowing} each other's actions fails if LPs can \emph{prove} their own actions. The problem is the vote-buying problem of e-voting, where secrecy is insufficient and \emph{receipt-freeness} is required \citep{benaloh1994}.
+ 
+ % =====================================================================================================
+-\section{Breaking the Barrier: Receipt-Free Stochastic Batching}\label{sec:fix}
++\section{Receipt-Free Stochastic Batching}\label{sec:fix}
+ 
+ \subsection{Mechanism}
+ Each 4-block batch proceeds as follows:
+@@ -172,10 +172,10 @@ Each 4-block batch proceeds as follows:
+ \subsection{Learning results and convergence control}
+ We modelled overrides as a message component $m_t$ chosen jointly with the executed fee, and made it unverifiable: rivals see $m_t$ but can check the executed fee only through the delayed, noisy channel.
+ 
+-At the original horizon, receipt-free talk removed enforcement, but $\Phi$ stayed above the gate ($\nLogitBinaryPhi$ logit, $\nAmmBinaryPhi$ AMM) with zero convergence. We therefore ran controls (Table~\ref{tab:barrier}, Figure~\ref{fig:barrier}):
++At the original schedule, receipt-free talk removed enforcement, but $\Phi$ stayed above the gate ($\nLogitBinaryPhi$ logit, $\nAmmBinaryPhi$ AMM) with zero convergence. We therefore ran controls (Table~\ref{tab:barrier}, Figure~\ref{fig:barrier}):
+ \begin{itemize}
+ \item a message-blind state, which reduced but did not remove the excess ($\nLogitBlindPhi$ and $\nAmmBlindPhi$);
+-\item a 10$\times$ training horizon, which removed it. Receipt-free talk converges in \nLogitLongConv\% (logit) and \nAmmLongConv\% (AMM) of sessions to $\Phi=\nLogitLongPhi$ $\nLogitLongPhiCI$ and $\Phi=\nAmmLongPhi$ $\nAmmLongPhiCI$. The CIs overlap no disclosure at the same horizon ($\nLogitNoneLongPhi$ and $\nAmmNoneLongPhi$).
++\item a 10$\times$ slower exploration schedule with a 10$\times$ longer cap (changed together; Section~\ref{sec:validity}), which removed it. Receipt-free talk converges in \nLogitLongConv\% (logit) and \nAmmLongConv\% (AMM) of sessions to $\Phi=\nLogitLongPhi$ $\nLogitLongPhiCI$ and $\Phi=\nAmmLongPhi$ $\nAmmLongPhiCI$. The CIs overlap no disclosure at the same schedule ($\nLogitNoneLongPhi$ and $\nAmmNoneLongPhi$).
+ \end{itemize}
+ Messages are babble at convergence: claims are sent in about half of periods whatever the executed fee, and $\hat I(m;a)\le\nLongMIMax$ bits. Net retail surplus in the AMM rises from $\nAmmCleanCS$ in the clean market to $\nAmmLongCS$: every receipt-free seed exceeds every clean-market seed (one-sided exact Mann-Whitney $p=\nAmmLongPMW$).
+ 
+@@ -250,11 +250,13 @@ In the AMM's no-disclosure configuration at the same noise level, this gain surv
+ \end{enumerate}
+ Off-curve or empty ciphertexts are flagged, not fatal, so no submitter can make the proof unsatisfiable. The ciphertexts are public inputs, bound on-chain by one keccak hash per slot. This avoids Poseidon2 in Solidity and Keccak in the circuit.
+ 
+-Measured results (Table~\ref{tab:impl}, Figure~\ref{fig:gates}): the circuit has \nGates{} UltraHonk gates and \nAcir{} ACIR opcodes. Proofs are \nProofBytes{} bytes and take \nProveMs\,ms to generate warm (median of \nProveRuns{} runs; range \nProveMsMin--\nProveMsMax\,ms; Barretenberg \nBbVersion{} \citep{barretenberg}). Verification costs \nVerifyGasExact{} gas, and settlement costs $\nSettleOneGas$M gas for 1 swap and $\nSettleMaxGas$M for a full 64-swap batch. The generated verifier's runtime is \nHonkBytes{} bytes, under the EIP-170 limit. Gates grow linearly, at about \nGatesPerSlot{} per override slot. On the fixtures, a coordinator that ignores a valid override and claims the public quote cannot produce a witness, and the honest proof verifies for exactly one of the 200 possible fees.
++\paragraph{Versions.} This section describes and measures the v1.0.0 implementation, which has a single coordinator key. The released v2.0.x replaces that key with a 2-of-3 threshold committee (distributed key generation and threshold decryption checked in the circuit), adds a flat override bond and a Chainlink VRF adapter, and v2.0.2 fixes a gas-griefing flaw in \texttt{closeBatch} and hardens the committee's proof nonces. The v2 circuit is larger and slower to prove. Table~\ref{tab:versions} keeps each version's circuit size, tests, proving time and gas together. The v2 circuit and gas figures there were measured at v2.0.0 and transcribed from the specification: the circuit is unchanged through v2.0.2, but the contract changed in v2.0.2 and its gas and bytecode were not re-measured. In v2 the proving party still sees each batch's witness (specification, Section 13.1).
++
++Measured results for v1.0.0 (Table~\ref{tab:impl}, Figure~\ref{fig:gates}): the circuit has \nGates{} UltraHonk gates and \nAcir{} ACIR opcodes. Proofs are \nProofBytes{} bytes and take \nProveMs\,ms to generate warm (median of \nProveRuns{} runs; range \nProveMsMin--\nProveMsMax\,ms; Barretenberg \nBbVersion{} \citep{barretenberg}). Verification costs \nVerifyGasExact{} gas, and settlement costs $\nSettleOneGas$M gas for 1 swap and $\nSettleMaxGas$M for a full 64-swap batch. The generated verifier's runtime is \nHonkBytes{} bytes, under the EIP-170 limit. Gates grow linearly, at about \nGatesPerSlot{} per override slot. On the fixtures, a coordinator that ignores a valid override and claims the public quote cannot produce a witness, and the honest proof verifies for exactly one of the 200 possible fees.
+ 
+ \paragraph{JIT liquidity.} Liquidity added while a batch is unsettled becomes a pending deposit, held outside the reserves, and is activated only after that batch settles. A regression test shows that an LP depositing just before settlement earns zero fees, while the incumbent earns all of them apart from the locked minimum liquidity.
+ 
+-\paragraph{Verification.} Table~\ref{tab:tests} lists the suites. Invariants are checked over \nInvRuns{} runs and \nInvCalls{} calls each, with \nInvReverts{} reverts: solvency (balances cover reserves, escrow, unclaimed amounts and pending deposits), escrow and pending accounting, constant product non-decreasing in settlement, in-order settlement, and share backing.
++\paragraph{Verification.} Table~\ref{tab:tests} lists the v1.0.0 suites. Invariants are checked over \nInvRuns{} runs and \nInvCalls{} calls each, with \nInvReverts{} reverts: solvency (balances cover reserves, escrow, unclaimed amounts and pending deposits), escrow and pending accounting, constant product non-decreasing in settlement, in-order settlement, and share backing.
+ 
+ \begin{figure}[t]
+ \centering
+@@ -265,15 +267,21 @@ Measured results (Table~\ref{tab:impl}, Figure~\ref{fig:gates}): the circuit has
+ \begin{table}[t]
+ \centering\small
+ \begin{minipage}[t]{0.6\linewidth}\centering
+-\caption{Implementation measurements, generated from \texttt{implementation\_metrics.json}.}\label{tab:impl}
++\caption{Implementation measurements at v1.0.0 (single coordinator), generated from \texttt{implementation\_metrics.json}.}\label{tab:impl}
+ \resizebox{\linewidth}{!}{\input{generated/tables/impl}}
+ \end{minipage}\hfill
+ \begin{minipage}[t]{0.37\linewidth}\centering
+-\caption{Test suites, all passing.}\label{tab:tests}
++\caption{Test suites at v1.0.0, all passing.}\label{tab:tests}
+ \resizebox{\linewidth}{!}{\input{generated/tables/tests}}
+ \end{minipage}
+ \end{table}
+ 
++\begin{table}[t]
++\centering\small
++\caption{Implementation by version. Left: v1.0.0, generated from \texttt{implementation\_metrics.json}. Right: v2.0.2, transcribed from the specification and README into \texttt{implementation\_metrics\_v2.json}. $^\dagger$Contract-dependent figures for v2 were measured at v2.0.0; the contract changed in v2.0.2 and these were not re-measured. The v2 circuit is unchanged since v2.0.0. Test counts are for v2.0.2.}\label{tab:versions}
++\resizebox{\linewidth}{!}{\input{generated/tables/impl_versions}}
++\end{table}
++
+ % =====================================================================================================
+ \section{Threats to Validity and Open Limitations}\label{sec:validity}
+ 
+@@ -282,17 +290,23 @@ Measured results (Table~\ref{tab:impl}, Figure~\ref{fig:gates}): the circuit has
+ \item The own-game index $\Phi$ replaced the pre-registered profit index after the first sweep exposed the confounds of Section~\ref{sec:phi}. $\Phi$ is stricter in the cases that mattered.
+ \item The mutual-information lag was corrected for delayed reveal.
+ \item Slow learners were introduced at $\gamma=0.999$ after observing non-convergence.
+-\item Most importantly, the 10$\times$ horizon that brings receipt-free talk below the gate was added \emph{after} the Phase 2.6 gate failed at the pre-registered horizon. The gate passes for converged learners and fails at the original horizon; both statements are true.
++\item Most importantly, the 10$\times$ slower exploration schedule that brings receipt-free talk below the gate was added \emph{after} the Phase 2.6 gate failed at the pre-registered schedule. The gate passes for converged learners and fails at the original schedule; both statements are true.
+ \end{enumerate}
+ One short-horizon control, a Nash-centred initialisation in the logit game, met the convergence criterion while exploration was still about 80\%, and we excluded it as an artifact.
+ 
+ \paragraph{Adversaries.} Only tabular learners with two agents were studied. A belief-filtering adversary tuned to collude in the clean market reached $\Phi=\nStrongTunePhi$ on tuning seeds but only $\nStrongEvalPhi$ $\nStrongEvalPhiCI$ on held-out seeds, below the target of $0.75$. It was not tested against receipt-free overrides. Deep RL agents, larger $N$ and explicit coordination devices remain open questions.
+ 
++\paragraph{Scripted cartels.} A later, separate test gave the AMM at $\sigma=0.13$ a scripted cartel that monitors both pools' revealed effective fees with a CUSUM trigger and punishes with grid Nash. On held-out seeds it held $\Phi=\nKillCartelPhi$, and none of \nKillFamilyN{} grid-fee deviations was profitable (\nKillFamilyNeg{} negative), under long-run average profit and under the model's discounted profit. We do not claim this cartel is an equilibrium. Probes outside the tested family found profitable deviations: undercuts smaller than one grid tier (a permanent 0.1-tier undercut gains $\nKillSubtierGain$, or $\nKillSubtierPct\%$ of discounted profit) and, during a punishment episode, playing one grid tier above Nash (gain $\nKillPunishGain$). The first script labelled its own run ``KILLED''; we keep that label only as a historical output. Whether some other cartel strategy is credible in this mechanism is unresolved. The collusion-prevention results above therefore concern the tabular learners tested, not all strategies.
++
++\paragraph{Schedule sensitivity.} The 10$\times$ change altered the exploration decay and the cap together. For receipt-free play at the original schedule the cap was reached without convergence, so a longer run was needed. For verifiable disclosure, sessions converged before the cap under both schedules, yet $\Phi$ fell from $\nKillVerifSchedPhi$ to $\nKillVerifPhi$. The barrier's sign and its separation from receipt-free play survive the change; its size does not, and we have not identified the cause. Slower exploration also lowers $\Phi$ with no disclosure at all ($\nAmmNonePhi$ to $\nAmmNoneLongPhi$ in the AMM), so part of the receipt-free improvement at the slower schedule may be shared across conditions. The comparison that isolates receipt-freeness is against verifiable disclosure at the same schedule ($\nAmmLongPhi$ against $\nKillVerifPhi$; the two runs differ in benchmark convention by about 0.01). Statements in this paper about the barrier's magnitude should be read at the schedule they were measured under.
++
++\paragraph{Simulation versus contract.} The simulation jitters fees with Gaussian noise; the contract uses discrete uniform noise on $\pm14$ basis points, which allows a monitor to detect a deviation with no false alarms. Simulated retail demand responds to the realised fee in the period it is drawn, whereas contract swaps are escrowed before the batch fee exists. The simulated observation lag is two decision periods, while the contract's depends on when a batch is settled, from one batch up to the 256-block timeout. We did not rerun the learners or the cartel under the contract's noise or timing.
++
+ \paragraph{Model.} The logit game is a relabelled price game. The AMM is stylised: first-order price impact, a reduced-form LVR, an exponential liquidity supply and uncalibrated parameters. The AMM noise level ($\sigma=0.13$) was chosen to match the logit noise in fee-tier units; $\sigma=0.05$ did not reach the gate there.
+ 
+ \paragraph{Statistics.} Confidence intervals are percentile bootstrap intervals over \nDesignSeeds{} seeds, which can under-cover at this sample size. P-values are one-sided and are not corrected for multiple comparisons across the many configurations we ran. The decisive welfare comparisons reach the exact Mann-Whitney floor, so a Bonferroni correction over every configuration in this study would not move them above $0.01$.
+ 
+-\paragraph{Trust and deployment.} The coordinator remains trusted for \emph{privacy}. Whoever holds $sk_c$ can decrypt overrides and compute $\eta$, which reopens the monitoring channel. MACI makes the same assumption \citep{buterin2019maci}. Production use needs a TEE or a threshold-MPC committee. The coordinator cannot settle incorrectly, but it can refuse to settle, in which case funds are refunded after the timeout.
++\paragraph{Trust and deployment.} The coordinator remains trusted for \emph{privacy}. Whoever holds $sk_c$ can decrypt overrides and compute $\eta$, which reopens the monitoring channel. MACI makes the same assumption \citep{buterin2019maci}. Production use needs a TEE or a threshold-MPC committee. The coordinator cannot settle incorrectly, but it can refuse to settle, in which case funds are refunded after the timeout. This describes v1.0.0. In v2.0.x a 2-of-3 committee replaces the single key, so no one member can decrypt overrides or predict the noise, but the party that generates each batch's proof still sees the decrypted overrides, base fee and noise (specification, Section 13.1).
+ 
+ Further limitations:
+ \begin{itemize}
+@@ -305,9 +319,9 @@ Further limitations:
+ 
+ % =====================================================================================================
+ \section{Conclusion and Reproducibility}
+-On-chain, secrecy alone does not defeat algorithmic collusion, because agents can disclose. A mechanism must make disclosure \emph{unverifiable}. Combining receipt-free overrides with hidden, coordinator-seeded noise keeps converged learners near competitive fees in both environments we studied, and the construction can be implemented with a practical zero-knowledge circuit.
++On-chain, secrecy alone does not defeat algorithmic collusion, because agents can disclose. A mechanism must make disclosure \emph{unverifiable}. Combining receipt-free overrides with hidden, coordinator-seeded noise keeps converged tabular learners near competitive fees in both environments we studied, without showing that no cartel strategy can sustain high fees, and with a barrier magnitude that depends on the exploration schedule. The construction can be implemented with a practical zero-knowledge circuit.
+ 
+-Every number in this paper is generated from the repository: \nTestsTotal{} tests (\nTestsPython{} Python, \nTestsNoir{} Noir, \nTestsFoundry{} Foundry) pass. To reproduce:
++Every number in this paper is generated from the repository. At v1.0.0, \nTestsTotal{} tests (\nTestsPython{} Python, \nTestsNoir{} Noir, \nTestsFoundry{} Foundry) pass; at v2.0.2 the README counts \nVTwoTestsTotal{} (Table~\ref{tab:versions}). To reproduce:
+ {\footnotesize
+ \begin{verbatim}
+ .venv/bin/python -m pytest sim/tests          # simulations, equilibria
+@@ -316,6 +330,12 @@ Every number in this paper is generated from the repository: \nTestsTotal{} test
+ .venv/bin/python -m sim.amm_experiments
+ .venv/bin/python -m sim.phase26 all
+ .venv/bin/python -m sim.phase26 controls
++.venv/bin/python -m sim.kill_test        # historical cartel test (long)
++V=review/2026-12-02-kill-test/v2        # corrected probes; tags in $V/RECORD.md
++.venv/bin/python -m pytest $V/test_harness.py
++.venv/bin/python $V/run_probe.py family --sigma 0.13 --tag s013_family
++.venv/bin/python $V/verifiable_gap.py --beta 4e-7 --T-max 30000000 \\
++    --tag verifiable_gap_beta4e-7_T3e7
+ cd zk && nargo test --workspace && ./gen_fixtures.py && cd ..
+ cd contracts && forge test && cd ..
+ .venv/bin/python paper/collect_impl_metrics.py

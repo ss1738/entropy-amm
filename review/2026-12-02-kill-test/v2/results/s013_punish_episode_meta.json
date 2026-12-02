@@ -1,0 +1,102 @@
+{
+ "status": "completed",
+ "started": "2026-12-02T11:27:36+0530",
+ "argv": [
+  "review/2026-12-02-kill-test/v2/run_probe.py",
+  "punishment",
+  "--sigma",
+  "0.13",
+  "--reps",
+  "8000",
+  "--pun-len",
+  "0",
+  "--tag",
+  "s013_punish_episode"
+ ],
+ "args": {
+  "probe": "punishment",
+  "sigma": 0.13,
+  "reps": 8000,
+  "seed_base": 100000,
+  "H": 6000,
+  "delta": null,
+  "T_burn": 2000,
+  "max_wait": 200000,
+  "start": "first-coop",
+  "pun_len": 0,
+  "fracs": [
+   0.05,
+   0.1,
+   0.25,
+   0.5
+  ],
+  "rhos": [
+   0.01,
+   0.1,
+   1.0
+  ],
+  "tag": "s013_punish_episode",
+  "out_dir": "/Users/satyawansingh/entropy-amm/review/2026-12-02-kill-test/v2/results"
+ },
+ "seeds": [
+  100000,
+  107999
+ ],
+ "gamma": 0.996005996001,
+ "cartel": {
+  "fee_idx": 13,
+  "fee": 1.6895731307242268,
+  "tau": 4.0,
+  "K": 20,
+  "alt_idx": 9,
+  "nash_idx": 1,
+  "historical_verdict": "KILLED (monitor sustains collusion)"
+ },
+ "cfg": {
+  "sigma": 0.13,
+  "hidden": 1,
+  "tau": 0.0,
+  "K": 0,
+  "delay": 1,
+  "window": 1,
+  "batch": 4,
+  "fmin": 0.0,
+  "fmax": 3.0,
+  "alpha": 0.15,
+  "beta": 4e-08,
+  "delta": 0.999,
+  "T_max": 300000000,
+  "conv": 100000,
+  "ema": 0.0
+ },
+ "reward_count_required": 6000,
+ "environment": {
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "numba": "0.68.1",
+  "scipy": "1.18.1",
+  "platform": "macOS-27.0.1-arm64-arm-64bit",
+  "machine": "arm64",
+  "node": "Satyawans-MacBook-Pro.local",
+  "git_head": "46a8c4b66cd005dee94ecc4cc27333429b0857af",
+  "git_branch": "v3-kill-test",
+  "sha256": {
+   "sim/kill_test.py": "1369d9be5f7c5caa5e262a1f0465a5b4a87dc579bb1f31484a436df0f9e92f54",
+   "sim/agents.py": "04961d77705fd1b2759280e2e771560c5be13ded1a86c26c05e075b8008cdf5a",
+   "sim/amm_agents.py": "85715e4ca91d5e3e1b7cbb219c4f5bdcd0b032f9efc8550faa0d0695bf03d1a9",
+   "sim/amm_env.py": "a6cc57fdcdbd5bd0865135f8164cfbb52a3ffa4eac51eecde93ca9eb74628344",
+   "sim/amm_experiments.py": "1eaac22cc83c6b9df7dd12afc99b5a392e89e2a3253bd1454f7d9869802b7350",
+   "results/kill_test_sprt.csv": "3e640d8583dc4d47eaefadc65599e6441e74222246c4bf6e0e6cdbe98e27478e",
+   "results/kill_test_summary.csv": "71a46a5dd63c89418774093365a369743b4297407ea0803591721e8254ead44a",
+   "review/2026-12-02-kill-test/v2/harness.py": "0cbe11ecf00ff7a469e92983b96236da26b57f46e375d0bfe80677e6837e8d5d",
+   "review/2026-12-02-kill-test/v2/run_probe.py": "b92d094a8cb7ed9955e749c546fcacaafa0994beb737cc95b33a8095d41e5e56"
+  }
+ },
+ "finished": "2026-12-02T11:27:58+0530",
+ "runtime_s": 22.165456771850586,
+ "cells": 18,
+ "rows": 144000,
+ "rows_valid": 144000,
+ "rows_rejected": 0,
+ "all_valid_rows_have_exactly_H_rewards": true
+}

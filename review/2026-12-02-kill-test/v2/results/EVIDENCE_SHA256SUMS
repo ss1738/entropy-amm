@@ -1,0 +1,49 @@
+95e746b05cc61e9150a58874aec7d10ead7af075216e3baa0623cb96723b2c4a  review/2026-12-02-kill-test/v2/results/.gitignore
+56d42a759c1cf86f12d31d8cc1973f5b10364375515726527c61cea9f2213966  review/2026-12-02-kill-test/v2/results/compare_historical.out
+dff98b72f2abcdb791a37b1e431cb4dc503db14334ddb572abd384ac79ec1429  review/2026-12-02-kill-test/v2/results/hashes_after.txt
+dff98b72f2abcdb791a37b1e431cb4dc503db14334ddb572abd384ac79ec1429  review/2026-12-02-kill-test/v2/results/hashes_before.txt
+98385974e68ed1495691ae757d5db89e5ee8df69def7371110e9eedbf3a4c5e0  review/2026-12-02-kill-test/v2/results/latexmk_build.log
+edc15205fc361735c923f6f7ba3bb4c6ccff8d48002eff7cba14a58fdc92f245  review/2026-12-02-kill-test/v2/results/s013_family.log
+845b1c77c0277fb078384bea46f8edf0dfa03d07a76ff7226190e1409662b562  review/2026-12-02-kill-test/v2/results/s013_family_meta.json
+e58a46c7ec8a51215daedb40035e9f0a60edbf07bd226272ab53ea9bbfcb6d4a  review/2026-12-02-kill-test/v2/results/s013_family_seeds.csv.gz
+6104656ba01cf4ea33eaf0dc863c7d456a8b74408df5defe903e3ea68f1b6bcf  review/2026-12-02-kill-test/v2/results/s013_family_summary.csv
+1a280e08f920b68d5ca986db134b3f62f6ded305988753fca0627c56218be6a7  review/2026-12-02-kill-test/v2/results/s013_oneshot_afterpun.log
+7c580e2decbf3af693027d7a1f75d30efe7c2ec124a1616f7cbcfcf252bf021b  review/2026-12-02-kill-test/v2/results/s013_oneshot_afterpun_meta.json
+4ac1789848cf6cfe83b2c3a48194fd646704dff843bfbad4c518d39d20dffff3  review/2026-12-02-kill-test/v2/results/s013_oneshot_afterpun_seeds.csv.gz
+18ade10d7a9762141a286d16cc9a891d32fb52034dad7360379f92948ea05f7d  review/2026-12-02-kill-test/v2/results/s013_oneshot_afterpun_summary.csv
+948574b34039de5c88c945599c36b7fae7e831d0f403f3265ed86484cb741cf3  review/2026-12-02-kill-test/v2/results/s013_oneshot_firstcoop.log
+26f7fa5358b1b22f292379b056f07de402198b33cf5177dadc7bf32934b35886  review/2026-12-02-kill-test/v2/results/s013_oneshot_firstcoop_meta.json
+878cd1d5af40fc4c74f50ec9624ed2615eab7c2c4f1e48b0530d501814869f40  review/2026-12-02-kill-test/v2/results/s013_oneshot_firstcoop_seeds.csv.gz
+8ba91819c3d181488c15f34b55656785dac65bff38797a96babd407f1781d7ad  review/2026-12-02-kill-test/v2/results/s013_oneshot_firstcoop_summary.csv
+1b4230129cce38fda2f2135a29a429b984fa25ca52987ce55affe12a4a69abe3  review/2026-12-02-kill-test/v2/results/s013_punish_1period.log
+69f0915311e5572c466de34bfec7e57ee99752814d1ef17ae161deec93c813d7  review/2026-12-02-kill-test/v2/results/s013_punish_1period_meta.json
+6c876a9c69b642dfecd9fc687546005ca3fe45cdc3ad848c0e6e818fa129abfd  review/2026-12-02-kill-test/v2/results/s013_punish_1period_seeds.csv.gz
+b1ccd6eac2202ae35ae3f04e7c8ed00aaac72bc97c9c53be90c60ceb86eb9d84  review/2026-12-02-kill-test/v2/results/s013_punish_1period_summary.csv
+f631981ae140589d9802924034b1cbde0d600ac4d16b005014ba8180926d946b  review/2026-12-02-kill-test/v2/results/s013_punish_episode.log
+9523261b7b40c71e269829119e9f89c6e8e61614acd01a3c8be61eb24fa9304e  review/2026-12-02-kill-test/v2/results/s013_punish_episode_meta.json
+ca89744b939edfa504bd79fcad8b30f33856405cfa6c626e567bb094c469bb94  review/2026-12-02-kill-test/v2/results/s013_punish_episode_seeds.csv.gz
+3a681dd1136a682c7d1fed7f26c4ea52e7bb9827a7917b31156b610e34ea86e5  review/2026-12-02-kill-test/v2/results/s013_punish_episode_summary.csv
+c27bb8e6f1bba1ecf7c808263e1859640f9af3fb9c9a309bf762c511efb3c10f  review/2026-12-02-kill-test/v2/results/s013_subtier.log
+9932dd191611e4f2fc7ee919bf941dd681427683ba0d1dae510e0cf92ba139fb  review/2026-12-02-kill-test/v2/results/s013_subtier_meta.json
+500eaf355fd2d4d2474fbbf8982e045fdd317c6f44fa129eecc30033a90535e8  review/2026-12-02-kill-test/v2/results/s013_subtier_seeds.csv.gz
+36a297c059088221959d56d6f82e74e57cd45060b9b6fa780a8366e177f7193e  review/2026-12-02-kill-test/v2/results/s013_subtier_summary.csv
+0a88011bce046b3519132e71cfe577520984debd99da42de3cf3b6b8e3121368  review/2026-12-02-kill-test/v2/results/test_harness.out
+769579e8bbd069db48fe71d6714d092bf44364b5ec1bb0aed61d74da91581b7b  review/2026-12-02-kill-test/v2/results/verifiable_gap_beta4e-7_T3e7.log
+a7f7e4cb526d70359624add38f8f688c6d02e6d8f80d18a60703e1cbbf3607e9  review/2026-12-02-kill-test/v2/results/verifiable_gap_beta4e-7_T3e7_meta.json
+de485c0a8876527e312bc04976d96c41bdee40942aaee48b912e78024e86c264  review/2026-12-02-kill-test/v2/results/verifiable_gap_beta4e-7_T3e7_seeds.csv.gz
+0cbe11ecf00ff7a469e92983b96236da26b57f46e375d0bfe80677e6837e8d5d  review/2026-12-02-kill-test/v2/harness.py
+b92d094a8cb7ed9955e749c546fcacaafa0994beb737cc95b33a8095d41e5e56  review/2026-12-02-kill-test/v2/run_probe.py
+e7384423c9ed5c96bc8d53d7f463d84fa0b77992b6b585b4ac5c49d42613b87b  review/2026-12-02-kill-test/v2/verifiable_gap.py
+c387d9cffb141fd060c8e67c6e603ce98fd1f4a100b77b2be42d25355723d9c7  review/2026-12-02-kill-test/v2/test_harness.py
+ff1d6eae2ab4c1ebc90c7083f00dea3c37adb16fee110a27136802087a508304  review/2026-12-02-kill-test/v2/compare_historical.py
+45442ff5e14deef0628471b0e07a543f15cf3298bfd9292e2a83dd3af3e2d923  review/2026-12-02-kill-test/v2/verify_release.py
+bcc3806327a59c46581a54f20b41a6813b97c6cfb3ff9d570f074ad54a6b305a  review/2026-12-02-kill-test/v2/RECORD.md
+c67eb3f83a217a131a8fb9a5f1f8277ff96eac8c9ff45d2aa9d88a2f988b3488  review/2026-12-02-kill-test/v2/doc_corrections.patch
+f9825c6716e1cceb8edaef84e9afcbb881ece994c771fb4691b95cc7c196713a  results/implementation_metrics_v2.json
+6157fb008bccb3cfb914138b8e448376b0eb68f71e2814090094676af5d58b0b  review/2026-12-02-kill-test/v2/results/s013_family_seeds.csv  (uncompressed)
+31b77435dc769f7ccd6f7153093da118dea0d8341e16a077e1afe4af90051035  review/2026-12-02-kill-test/v2/results/s013_oneshot_afterpun_seeds.csv  (uncompressed)
+6b156277ff222b78a384476d5d18ebd2bc7aff639a7c898efca34cbc1ff6228c  review/2026-12-02-kill-test/v2/results/s013_oneshot_firstcoop_seeds.csv  (uncompressed)
+764323d38c8c8cf430b62e3b1464a7cdbd62ce6d05bee8bf57804a57d503bff2  review/2026-12-02-kill-test/v2/results/s013_punish_1period_seeds.csv  (uncompressed)
+f14a9828f53bb24c122bb6949f423089b8f89ff79d509f4c5717f7bbb01a66b0  review/2026-12-02-kill-test/v2/results/s013_punish_episode_seeds.csv  (uncompressed)
+f4877c40692a78ceded02d73862a68f799a4b484196bcbce9b980ffd9b171962  review/2026-12-02-kill-test/v2/results/s013_subtier_seeds.csv  (uncompressed)
+19a144aed1aa2972eba087060d8dd3cc3ca545eeda3efe57f2eca20bb6cb82c2  review/2026-12-02-kill-test/v2/results/verifiable_gap_beta4e-7_T3e7_seeds.csv  (uncompressed)

@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.13, pytest-9.2.0, pluggy-1.7.0 -- /Users/satyawansingh/entropy-amm/.venv/bin/python
+rootdir: /Users/satyawansingh/entropy-amm
+collecting ... collected 14 items
+
+review/2026-12-02-kill-test/v2/test_harness.py::test_splitmix_matches_reference PASSED [  7%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_bernoulli_draws_are_independent_not_a_weyl_sequence PASSED [ 14%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_market_noise_is_common_across_comply_and_deviate PASSED [ 21%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_zero_probability_bernoulli_equals_comply_exactly PASSED [ 28%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_exactly_H_rewards_from_selected_start[1] PASSED [ 35%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_exactly_H_rewards_from_selected_start[7] PASSED [ 42%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_exactly_H_rewards_from_selected_start[100] PASSED [ 50%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_start_after_burn_in_still_gets_exactly_H PASSED [ 57%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_comply_matches_historical_kill_test_play PASSED [ 64%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_after_punishment_start_follows_a_punishment_period PASSED [ 71%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_in_punishment_start_is_a_punishment_period PASSED [ 78%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_unreachable_start_is_rejected_and_reported PASSED [ 85%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_valid_rows_always_have_H_rewards_and_equal_starts PASSED [ 92%]
+review/2026-12-02-kill-test/v2/test_harness.py::test_historical_play_disc_counts_H_plus_1_rewards_and_truncates_late_starts PASSED [100%]
+
+============================== 14 passed in 2.86s ==============================

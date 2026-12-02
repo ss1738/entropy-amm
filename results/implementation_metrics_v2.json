@@ -1,0 +1,18 @@
+{
+ "_provenance": {
+  "transcribed": true,
+  "note": "Transcribed, not re-measured, from docs/MATH_SPEC.md section 13.3 (circuit, proof, gas, bytecode) and README.md plus section 13.9 (tests). Written 2026-12-02 so the paper can show v1.0.0 and v2 side by side. Nothing here was run by the transcription.",
+  "circuit_proof_gas_bytecode_measured_at": "v2.0.0",
+  "circuit_unchanged_through": "v2.0.2 (git diff v2.0.0 v2.0.2 -- zk shows no change)",
+  "contract_changed_after_measurement": "v2.0.2 changed contracts/src/EntropyAMM.sol (atomic closeBatch); gas and EntropyAMM bytecode were not re-measured",
+  "tests_counted_at": "v2.0.2 (README); mpc and sim counts re-collected 2026-12-02 with pytest --collect-only (35 = 26 + 9)",
+  "reproduce": "git checkout v2.0.2; cd zk && nargo test --workspace; cd ../contracts && forge test --force --gas-report (forge and nargo runs belong on the Minis)"
+ },
+ "label": "v2.0.2 (2-of-3 threshold committee)",
+ "circuit": {"acir_opcodes": 728, "gates": 40965, "proof_bytes": 8768, "public_inputs": 56,
+             "warm_prove_ms": {"min": 140, "max": 149, "median": 142, "runs": 5}},
+ "gas": {"verify_batch": 2563958, "settle_real": {"1": 2635021, "8": 2830990, "32": 3441746, "64": 4255321}},
+ "runtime_bytes": {"HonkVerifier": 18388, "EntropyAMM": 17640},
+ "tests": {"python": 26, "mpc": 9, "noir": 15, "foundry": 56, "total": 106,
+           "foundry_breakdown": {"unit": 24, "fuzz": 6, "invariant": 7, "zk": 10, "vrf_adapter": 9}}
+}

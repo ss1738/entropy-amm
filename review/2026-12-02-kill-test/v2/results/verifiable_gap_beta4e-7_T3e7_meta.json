@@ -1,0 +1,56 @@
+{
+ "status": "completed",
+ "started": "2026-12-02T11:34:41+0530",
+ "argv": [
+  "review/2026-12-02-kill-test/v2/verifiable_gap.py",
+  "--beta",
+  "4e-7",
+  "--T-max",
+  "30000000",
+  "--tag",
+  "verifiable_gap_beta4e-7_T3e7"
+ ],
+ "args": {
+  "beta": 4e-07,
+  "T_max": 30000000,
+  "sigma": 0.13,
+  "mode": 2,
+  "seeds": 30,
+  "tag": "verifiable_gap_beta4e-7_T3e7",
+  "out_dir": "/Users/satyawansingh/entropy-amm/review/2026-12-02-kill-test/v2/results"
+ },
+ "environment": {
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "numba": "0.68.1",
+  "scipy": "1.18.1",
+  "platform": "macOS-27.0.1-arm64-arm-64bit",
+  "machine": "arm64",
+  "node": "Satyawans-MacBook-Pro.local",
+  "git_head": "46a8c4b66cd005dee94ecc4cc27333429b0857af",
+  "git_branch": "v3-kill-test",
+  "sha256": {
+   "sim/kill_test.py": "1369d9be5f7c5caa5e262a1f0465a5b4a87dc579bb1f31484a436df0f9e92f54",
+   "sim/agents.py": "04961d77705fd1b2759280e2e771560c5be13ded1a86c26c05e075b8008cdf5a",
+   "sim/amm_agents.py": "85715e4ca91d5e3e1b7cbb219c4f5bdcd0b032f9efc8550faa0d0695bf03d1a9",
+   "sim/amm_env.py": "a6cc57fdcdbd5bd0865135f8164cfbb52a3ffa4eac51eecde93ca9eb74628344",
+   "sim/amm_experiments.py": "1eaac22cc83c6b9df7dd12afc99b5a392e89e2a3253bd1454f7d9869802b7350",
+   "results/kill_test_sprt.csv": "3e640d8583dc4d47eaefadc65599e6441e74222246c4bf6e0e6cdbe98e27478e",
+   "results/kill_test_summary.csv": "71a46a5dd63c89418774093365a369743b4297407ea0803591721e8254ead44a",
+   "review/2026-12-02-kill-test/v2/harness.py": "0cbe11ecf00ff7a469e92983b96236da26b57f46e375d0bfe80677e6837e8d5d",
+   "review/2026-12-02-kill-test/v2/verifiable_gap.py": "e7384423c9ed5c96bc8d53d7f463d84fa0b77992b6b585b4ac5c49d42613b87b"
+  }
+ },
+ "finished": "2026-12-02T11:34:53+0530",
+ "runtime_s": 11.859129190444946,
+ "summary": {
+  "n": 30,
+  "converged": 30,
+  "T_median": 16496767.5,
+  "phi_grid_mean": 0.8144444444445195,
+  "phi_continuous_mean": 0.8234285714286481,
+  "phi_grid_first20": 0.793750000000087,
+  "phi_continuous_first20": 0.8021428571429465,
+  "phi_continuous_sd": 0.14463776005149628
+ }
+}

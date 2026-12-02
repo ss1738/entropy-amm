@@ -1,0 +1,3 @@
+# Per-seed CSVs are committed gzipped (<tag>_seeds.csv.gz, deterministic: gzip -n -9). The raw files are large
+# (up to 80 MB). Recreate with: gunzip -k <tag>_seeds.csv.gz, or rerun the command in ../RECORD.md.
+*_seeds.csv

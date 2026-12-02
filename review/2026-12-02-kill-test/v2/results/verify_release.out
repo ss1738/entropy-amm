@@ -1,0 +1,78 @@
+PASS historical main.pdf matches SHA256SUMS (13b35e71afa6)
+PASS historical arxiv_bundle.tar.gz matches SHA256SUMS (2de86200d23c)
+PASS historical main.tex matches SHA256SUMS (4c8864cde0fc)
+PASS historical main.bbl matches SHA256SUMS (9b4371dfa3bc)
+PASS historical arxiv_submission.txt matches SHA256SUMS (bebc12e755a9)
+PASS historical x_thread.txt matches SHA256SUMS (8d628dc64528)
+PASS historical ethresearch_post.md matches SHA256SUMS (c7afa67a05e4)
+PASS historical bundle equals the v2.0.2 hash recorded in the release notes
+PASS historical main.pdf equals the v2.0.2 hash recorded in the release notes
+PASS preserved sim/kill_test.py unchanged
+PASS preserved results/kill_test_sprt.csv unchanged
+PASS preserved results/kill_test_summary.csv unchanged
+PASS bundle has the 14 historical members in the same order plus generated/tables/impl_versions.tex (15 total)
+PASS bundle member main.tex equals paper/main.tex
+PASS bundle member main.bbl equals paper/main.bbl
+PASS bundle member generated/numbers.tex equals paper/generated/numbers.tex
+PASS bundle member generated/tables/ablation.tex equals paper/generated/tables/ablation.tex
+PASS bundle member generated/tables/amm.tex equals paper/generated/tables/amm.tex
+PASS bundle member generated/tables/barrier.tex equals paper/generated/tables/barrier.tex
+PASS bundle member generated/tables/designs.tex equals paper/generated/tables/designs.tex
+PASS bundle member generated/tables/impl.tex equals paper/generated/tables/impl.tex
+PASS bundle member generated/tables/impl_versions.tex equals paper/generated/tables/impl_versions.tex
+PASS bundle member generated/tables/tests.tex equals paper/generated/tables/tests.tex
+PASS bundle member figures/fig_ablation.pdf equals paper/figures/fig_ablation.pdf
+PASS bundle member figures/fig_amm.pdf equals paper/figures/fig_amm.pdf
+PASS bundle member figures/fig_barrier.pdf equals paper/figures/fig_barrier.pdf
+PASS bundle member figures/fig_designs.pdf equals paper/figures/fig_designs.pdf
+PASS bundle member figures/fig_gates.pdf equals paper/figures/fig_gates.pdf
+PASS numbers.tex has the kill-test macros
+PASS main.tex has the corrected title
+PASS rendered page 1 shows title and scoped abstract
+PASS evidence tag s013_family: metadata present and status completed
+PASS   s013_family: per-seed rows committed as s013_family_seeds.csv.gz
+PASS   s013_family: exactly 6000 rewards on every valid row, 0 rejected
+PASS evidence tag s013_oneshot_afterpun: metadata present and status completed
+PASS   s013_oneshot_afterpun: per-seed rows committed as s013_oneshot_afterpun_seeds.csv.gz
+PASS   s013_oneshot_afterpun: exactly 6000 rewards on every valid row, 0 rejected
+PASS evidence tag s013_oneshot_firstcoop: metadata present and status completed
+PASS   s013_oneshot_firstcoop: per-seed rows committed as s013_oneshot_firstcoop_seeds.csv.gz
+PASS   s013_oneshot_firstcoop: exactly 6000 rewards on every valid row, 0 rejected
+PASS evidence tag s013_punish_1period: metadata present and status completed
+PASS   s013_punish_1period: per-seed rows committed as s013_punish_1period_seeds.csv.gz
+PASS   s013_punish_1period: exactly 6000 rewards on every valid row, 0 rejected
+PASS evidence tag s013_punish_episode: metadata present and status completed
+PASS   s013_punish_episode: per-seed rows committed as s013_punish_episode_seeds.csv.gz
+PASS   s013_punish_episode: exactly 6000 rewards on every valid row, 0 rejected
+PASS evidence tag s013_subtier: metadata present and status completed
+PASS   s013_subtier: per-seed rows committed as s013_subtier_seeds.csv.gz
+PASS   s013_subtier: exactly 6000 rewards on every valid row, 0 rejected
+PASS evidence tag verifiable_gap_beta4e-7_T3e7: metadata present and status completed
+PASS   verifiable_gap_beta4e-7_T3e7: per-seed rows committed as verifiable_gap_beta4e-7_T3e7_seeds.csv.gz
+PASS every review path and sim module named in README, paper, MATH_SPEC and RECORD exists 
+PASS paper/main.tex names test_harness.py in its reproduction commands
+PASS paper/main.tex names run_probe.py in its reproduction commands
+PASS paper/main.tex names verifiable_gap.py in its reproduction commands
+PASS README.md names test_harness.py in its reproduction commands
+PASS README.md names run_probe.py in its reproduction commands
+PASS README.md names verifiable_gap.py in its reproduction commands
+PASS paper/main.tex labels versions: contains 'at v1.0.0 (single coordinator)'
+PASS paper/main.tex labels versions: contains 'Test suites at v1.0.0'
+PASS paper/main.tex labels versions: contains 'tab:versions'
+PASS paper/main.tex labels versions: contains 'implementation\\_metrics\\_v2.json'
+PASS paper/main.tex labels versions: contains 'v2.0.2 threshold committee'
+PASS version table keeps circuit size, proving time, gas and tests for both versions
+PASS v2 metrics file is marked transcribed, 106 tests
+PASS outbox/x_thread.txt carries the scoped claims, no em dash
+PASS every tweet within 280 characters (280 max)
+PASS outbox/ethresearch_post.md carries the scoped claims, no em dash
+PASS raw s013_family_seeds.csv equals its committed .gz
+PASS raw s013_oneshot_afterpun_seeds.csv equals its committed .gz
+PASS raw s013_oneshot_firstcoop_seeds.csv equals its committed .gz
+PASS raw s013_punish_1period_seeds.csv equals its committed .gz
+PASS raw s013_punish_episode_seeds.csv equals its committed .gz
+PASS raw s013_subtier_seeds.csv equals its committed .gz
+PASS raw verifiable_gap_beta4e-7_T3e7_seeds.csv equals its committed .gz
+PASS EVIDENCE_SHA256SUMS is current
+
+ALL CHECKS PASSED
